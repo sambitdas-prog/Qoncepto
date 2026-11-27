@@ -21,7 +21,7 @@ export async function middleware(request: NextRequest) {
 
   const { pathname, searchParams } = request.nextUrl;
   const isServerAction =
-    request.method !== "GET" || request.headers.has("next-action");
+    request.method === "POST" && request.headers.has("next-action");
 
   // Never redirect POST / Server Action RPC requests — let the Server Action execute and return its RSC payload
   if (isServerAction) {
@@ -179,7 +179,7 @@ export default middleware;
 
 export const config = {
   matcher: [
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    "/((?!_next|sitemap\\.xml|robots\\.txt|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],
 };

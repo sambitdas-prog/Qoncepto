@@ -7,13 +7,19 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import {
+  createPageMetadata,
+  getAboutPageJsonLd,
+  serializeJsonLd,
+} from "@/lib/seo/config";
 import { Building2, CheckCircle2, Globe2, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "About Us | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "About Us",
   description:
     "Discover Qoncepto — Syllabus To Mastery. Learn how our independent academic workspace organizes university syllabus blueprints, verified derivations, and exam prep.",
-};
+  path: "/about",
+});
 
 const ABOUT_TOC_ITEMS: TocItem[] = [
   { id: "who-we-are", number: "01", label: "Who We Are" },
@@ -29,6 +35,12 @@ export default function AboutUsPage() {
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white flex flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(getAboutPageJsonLd()),
+        }}
+      />
       <LegalHeader activeTab="about" />
 
       {/* Independent Split-Containers Layout */}

@@ -52,9 +52,9 @@ export default function AuthLayout({
 
             {/* Minimal Headline & Subtitle */}
             <div className="relative z-10 mt-6 space-y-2.5">
-              <h1 className="text-2xl xl:text-[28px] font-extrabold leading-[1.22] tracking-tight text-white">
+              <p className="text-2xl xl:text-[28px] font-extrabold leading-[1.22] tracking-tight text-white">
                 Your semester, organized the best way
-              </h1>
+              </p>
               <p className="text-xs text-white/80 leading-relaxed max-w-[260px]">
                 One clean workspace for your university syllabus, verified
                 notes, and exam preparation.

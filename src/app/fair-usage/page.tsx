@@ -7,13 +7,15 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { Lock, ShieldCheck, XCircle, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Fair Usage Policy | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Fair Usage Policy",
   description:
     "Read Qoncepto's Fair Usage Policy covering single-user licensing, single-device active session limits, credential sharing prohibitions, and anti-piracy protections.",
-};
+  path: "/fair-usage",
+});
 
 const FAIR_USAGE_TOC_ITEMS: TocItem[] = [
   { id: "single-user-license", number: "01", label: "Single-User License" },

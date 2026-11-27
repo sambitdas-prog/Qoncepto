@@ -151,9 +151,9 @@ export function LegalTableOfContents({
           <div className="mb-3 pb-3 border-b border-slate-200/80 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ListOrdered className="h-4 w-4 text-slate-600" />
-              <h2 className="text-xs font-black uppercase tracking-[0.16em] text-slate-700">
+              <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-700">
                 {title}
-              </h2>
+              </p>
             </div>
             <span className="text-[11px] font-semibold text-slate-400">
               {items.length} Sections

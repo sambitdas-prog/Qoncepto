@@ -121,34 +121,38 @@ export function MarketingHeader() {
                     />
                   </button>
 
-                  {isOpen && (
+                  <div
+                    aria-hidden={!isOpen}
+                    className={`absolute ${alignClass} top-full pt-2 z-50 transition-all duration-150 ${
+                      isOpen
+                        ? "opacity-100 visible pointer-events-auto translate-y-0"
+                        : "opacity-0 invisible pointer-events-none -translate-y-1"
+                    }`}
+                  >
                     <div
-                      className={`absolute ${alignClass} top-full pt-2 z-50`}
+                      role="menu"
+                      aria-label={branch.label}
+                      className="w-[272px] rounded-xl border border-[#e3e5ef] bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(23,27,42,0.12),0_2px_6px_-1px_rgba(23,27,42,0.04)]"
                     >
-                      <div
-                        role="menu"
-                        aria-label={branch.label}
-                        className="w-[272px] rounded-xl border border-[#e3e5ef] bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(23,27,42,0.12),0_2px_6px_-1px_rgba(23,27,42,0.04)]"
-                      >
-                        {branch.items.map((item) => (
-                          <Link
-                            key={item.key}
-                            href={item.href}
-                            role="menuitem"
-                            onClick={() => setOpenBranch(null)}
-                            className="group/item block rounded-lg px-3 py-2.5 transition-colors hover:bg-[#f4f5fa] focus-visible:outline-none focus-visible:bg-[#f4f5fa]"
-                          >
-                            <span className="block text-[13px] font-semibold text-[#171b2a] group-hover/item:text-[#402ae6] transition-colors leading-snug">
-                              {item.label}
-                            </span>
-                            <span className="block text-[11.5px] text-[#6b6f84] leading-snug mt-0.5">
-                              {item.description}
-                            </span>
-                          </Link>
-                        ))}
-                      </div>
+                      {branch.items.map((item) => (
+                        <Link
+                          key={item.key}
+                          href={item.href}
+                          role="menuitem"
+                          tabIndex={isOpen ? 0 : -1}
+                          onClick={() => setOpenBranch(null)}
+                          className="group/item block rounded-lg px-3 py-2.5 transition-colors hover:bg-[#f4f5fa] focus-visible:outline-none focus-visible:bg-[#f4f5fa]"
+                        >
+                          <span className="block text-[13px] font-semibold text-[#171b2a] group-hover/item:text-[#402ae6] transition-colors leading-snug">
+                            {item.label}
+                          </span>
+                          <span className="block text-[11.5px] text-[#6b6f84] leading-snug mt-0.5">
+                            {item.description}
+                          </span>
+                        </Link>
+                      ))}
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })}

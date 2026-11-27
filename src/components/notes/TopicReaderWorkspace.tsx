@@ -253,7 +253,9 @@ export function TopicReaderWorkspace({
     return () => window.clearInterval(timer);
   }, [videoStreamUrl]);
 
-  // Fraud-proof 30-second watch-hour telemetry heartbeat
+  // Watch-hour telemetry heartbeat. The server derives the student, subject,
+  // lecture duration (from the R2 playlist), credit and throttling — the client
+  // only says "I'm watching this video".
   useEffect(() => {
     if (!videoStreamUrl || !topic?.id || !studentId) return;
 
@@ -266,19 +268,8 @@ export function TopicReaderWorkspace({
         return;
       }
 
-      const durationSec =
-        Number.isFinite(videoEl.duration) && videoEl.duration > 0
-          ? Math.round(videoEl.duration)
-          : null;
-
       void supabase
-        .rpc("log_watch_heartbeat", {
-          p_user_id: studentId,
-          p_video_id: topicId,
-          p_subject_id: subjectId,
-          p_increment: 30,
-          p_video_duration: durationSec,
-        })
+        .rpc("log_watch_heartbeat", { p_video_id: topicId })
         .then(
           () => {},
           () => {}
@@ -286,7 +277,7 @@ export function TopicReaderWorkspace({
     }, 30000);
 
     return () => window.clearInterval(timer);
-  }, [videoStreamUrl, topic?.id, studentId, subjectId]);
+  }, [videoStreamUrl, topic?.id, studentId]);
 
   /**
    * Generates a single-use download ticket ONLY when the student clicks the Download PDF button

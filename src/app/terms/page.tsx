@@ -4,13 +4,15 @@ import { LegalHeader } from "@/components/legal/LegalHeader";
 import { LegalFooter } from "@/components/legal/LegalFooter";
 import { LegalTableOfContents, type TocItem } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { Scale, AlertCircle, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Terms & Conditions | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Terms & Conditions",
   description:
     "Review the Terms & Conditions for Qoncepto. Learn about student usage guidelines, digital course access, academic integrity, permitted use, and institutional disclaimers.",
-};
+  path: "/terms",
+});
 
 const TERMS_TOC_ITEMS: TocItem[] = [
   { id: "acceptance", number: "01", label: "Acceptance of Terms" },

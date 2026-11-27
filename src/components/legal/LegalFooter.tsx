@@ -38,9 +38,9 @@ export function LegalFooter({ className = "", currentDoc }: LegalFooterProps) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 py-6 border-b border-slate-100">
         {POLICY_BRANCHES.map((branch) => (
           <div key={branch.id}>
-            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-800 mb-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-800 mb-2.5">
               {branch.label}
-            </h3>
+            </p>
             <ul className="space-y-1.5">
               {branch.items.map((item) => {
                 const isActive = currentDoc === item.key;

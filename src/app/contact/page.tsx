@@ -8,6 +8,11 @@ import {
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
 import {
+  createPageMetadata,
+  getContactPageJsonLd,
+  serializeJsonLd,
+} from "@/lib/seo/config";
+import {
   PhoneCall,
   MapPin,
   Clock,
@@ -15,11 +20,12 @@ import {
   Building2,
 } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Contact Us & Grievance Redressal | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Contact Us & Grievance Redressal",
   description:
     "Reach Qoncepto student support, view registered operating details, or escalate issues to our Grievance & Compliance Officer under the IT Act, 2000 and Consumer Protection (E-Commerce) Rules, 2020.",
-};
+  path: "/contact",
+});
 
 const CONTACT_TOC_ITEMS: TocItem[] = [
   { id: "customer-support", number: "01", label: "General Customer Support" },
@@ -34,6 +40,12 @@ export default function ContactGrievancePage() {
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white flex flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(getContactPageJsonLd()),
+        }}
+      />
       <LegalHeader activeTab="contact" />
 
       {/* Independent Split-Containers Layout */}

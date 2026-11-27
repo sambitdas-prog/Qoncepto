@@ -7,13 +7,15 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { Zap, CheckCircle2, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Shipping & Delivery Policy | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Shipping & Delivery Policy",
   description:
     "Learn how Qoncepto provisions instant digital delivery for online courses, study notes, PYQ solutions, and mock test series with zero physical shipping fees.",
-};
+  path: "/shipping-delivery",
+});
 
 const DELIVERY_TOC_ITEMS: TocItem[] = [
   { id: "digital-only-scope", number: "01", label: "Zero Physical Shipping" },

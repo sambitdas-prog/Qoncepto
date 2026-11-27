@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SingleSessionGuard } from "@/components/auth/SingleSessionGuard";
 import { StudentProfileProvider } from "@/components/profile/StudentProfileContext";
@@ -6,7 +7,13 @@ import {
   getCurriculumSubjectsWithNotes,
   getStudentAcademicContext,
 } from "@/lib/academic/student-context";
+import { NO_INDEX_ROBOTS } from "@/lib/seo/config";
 import { formatDeviceLabel } from "@/lib/utils/device";
+
+export const metadata: Metadata = {
+  title: "Student Workspace",
+  robots: NO_INDEX_ROBOTS,
+};
 
 export default async function StudentLayout({
   children,

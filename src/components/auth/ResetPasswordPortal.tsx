@@ -450,9 +450,9 @@ export function ResetPasswordPortal() {
         </div>
 
         <div>
-          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#171b2a]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#171b2a]">
             Recovery Link Expired
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-[#717588] mt-2 leading-relaxed max-w-[320px] mx-auto">
             {sessionErrorMessage ||
               "This password reset link is invalid or has already been used. Please request a fresh link from the sign-in page."}
@@ -483,9 +483,9 @@ export function ResetPasswordPortal() {
             <span>Email Link Verified</span>
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
             Account Recovery
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-[#717588] mt-1.5 leading-relaxed">
             You are securely authenticated. How would you like to proceed with
             your Qoncepto account?
@@ -581,9 +581,9 @@ export function ResetPasswordPortal() {
       </button>
 
       <div>
-        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
           Change Password
-        </h2>
+        </h1>
         <p className="text-xs sm:text-sm text-[#717588] mt-1.5 leading-relaxed">
           Set a new, secure password to permanently update your credentials.
         </p>

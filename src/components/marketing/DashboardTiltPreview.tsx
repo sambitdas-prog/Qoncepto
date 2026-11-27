@@ -300,6 +300,8 @@ export function DashboardTiltPreview({
                 <img
                   src={studentPhoto}
                   alt={studentName}
+                  width={32}
+                  height={32}
                   className="w-8 h-8 rounded-full object-cover border border-[#402ae6]/30 shadow-xs"
                 />
               ) : (
@@ -330,7 +332,7 @@ export function DashboardTiltPreview({
                   <div className="text-[10px] uppercase font-extrabold tracking-wider text-[#402ae6] mb-1">
                     STUDENT ACADEMIC DASHBOARD
                   </div>
-                  <h2 className="text-xl md:text-2xl font-extrabold text-[#171b2a] flex items-center gap-2">
+                  <p className="text-xl md:text-2xl font-extrabold text-[#171b2a] flex items-center gap-2">
                     Welcome back,{" "}
                     <span className="text-[#5B4DFF] underline decoration-[#f6c844] decoration-4 underline-offset-4">
                       {isAuthenticated ? studentName : "Student"}
@@ -342,7 +344,7 @@ export function DashboardTiltPreview({
                     >
                       👋
                     </span>
-                  </h2>
+                  </p>
                   <p className="text-xs text-[#5d5c73] mt-1 max-w-md leading-relaxed">
                     Keep learning, keep growing. Here&apos;s an overview of your
                     academic journey and ongoing semester prep.
@@ -424,9 +426,9 @@ export function DashboardTiltPreview({
             <div>
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-[#171b2a]">
+                  <p className="text-sm font-bold text-[#171b2a]">
                     Continue Studying
-                  </h3>
+                  </p>
                   <div className="flex items-center gap-1 bg-[#ebedff] p-0.5 rounded-md text-[11px] font-medium">
                     <button
                       type="button"
@@ -479,9 +481,9 @@ export function DashboardTiltPreview({
                   >
                     <div className="flex items-start justify-between">
                       <div>
-                        <h4 className="text-xs font-bold text-[#171b2a] group-hover:text-[#402ae6] transition-colors">
+                        <p className="text-xs font-bold text-[#171b2a] group-hover:text-[#402ae6] transition-colors">
                           {course.title}
-                        </h4>
+                        </p>
                         <div className="text-[11px] text-[#717588]">
                           {course.instructor}
                         </div>
@@ -528,9 +530,9 @@ export function DashboardTiltPreview({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-[#5B4DFF] live-pulse-dot" />
-                  <h3 className="text-sm font-bold text-[#171b2a]">
+                  <p className="text-sm font-bold text-[#171b2a]">
                     Recent Subject Updates &amp; Activity
-                  </h3>
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
@@ -731,9 +733,9 @@ export function DashboardTiltPreview({
             {/* Today's Schedule */}
             <div className="p-4 rounded-2xl bg-white border border-[#e5e8f4] shadow-xs">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold text-[#171b2a]">
+                <p className="text-xs font-bold text-[#171b2a]">
                   Selected Day&apos;s Schedule
-                </h4>
+                </p>
                 <span className="text-[10px] font-semibold text-[#402ae6] px-2 py-0.5 rounded-full bg-[#edeaff]">
                   {selectedDay} Oct
                 </span>
@@ -773,9 +775,9 @@ export function DashboardTiltPreview({
             {/* Reminders & Tasks */}
             <div className="p-4 rounded-2xl bg-white border border-[#e5e8f4] shadow-xs">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold text-[#171b2a]">
+                <p className="text-xs font-bold text-[#171b2a]">
                   Reminders &amp; Tasks
-                </h4>
+                </p>
                 <button
                   type="button"
                   onClick={handleAddTask}

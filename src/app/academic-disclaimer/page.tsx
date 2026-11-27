@@ -7,13 +7,15 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { AlertCircle, BookOpenCheck, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Academic Disclaimer | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Academic Disclaimer",
   description:
     "Read Qoncepto's Academic Disclaimer clarifying non-affiliation with MAKAUT, WBSCTE, AICTE, or universities, and the supplemental role of solved PYQs and study guides.",
-};
+  path: "/academic-disclaimer",
+});
 
 const DISCLAIMER_TOC_ITEMS: TocItem[] = [
   { id: "non-affiliation", number: "01", label: "Independent Platform Status" },

@@ -1,6 +1,14 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  createPageMetadata,
+  getHomePageJsonLd,
+  serializeJsonLd,
+} from "@/lib/seo/config";
 import {
   ArrowRight,
   CheckCircle2,
@@ -22,6 +30,13 @@ import { MarketingHeader } from "@/components/marketing/MarketingHeader";
 import { Logo } from "@/components/brand/Logo";
 import { PageTransition } from "@/components/ui/ViewTransitions";
 
+export const metadata: Metadata = createPageMetadata({
+  title: DEFAULT_TITLE,
+  description: DEFAULT_DESCRIPTION,
+  path: "/",
+  absoluteTitle: true,
+});
+
 export default async function HomePage() {
   const user = await getAuthenticatedUser();
 
@@ -31,7 +46,14 @@ export default async function HomePage() {
   }
 
   return (
-    <PageTransition>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(getHomePageJsonLd()),
+        }}
+      />
+      <PageTransition>
       <div className="min-h-screen bg-[#faf8ff] text-[#171b2a] font-sans selection:bg-[#402ae6] selection:text-white">
       {/* ===================================================== */}
       {/* 1. TOP NAVIGATION HEADER                              */}
@@ -689,9 +711,9 @@ export default async function HomePage() {
 
             {/* Platform links */}
             <div>
-              <h4 className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
+              <p className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
                 Platform
-              </h4>
+              </p>
               <ul className="space-y-2.5 text-xs text-[#5d5c73]">
                 <li>
                   <Link
@@ -730,9 +752,9 @@ export default async function HomePage() {
 
             {/* Account & Access */}
             <div>
-              <h4 className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
+              <p className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
                 Student Access
-              </h4>
+              </p>
               <ul className="space-y-2.5 text-xs text-[#5d5c73]">
                 <li>
                   <Link
@@ -771,9 +793,9 @@ export default async function HomePage() {
 
             {/* Legal & Policies */}
             <div>
-              <h4 className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
+              <p className="text-xs font-bold text-[#171b2a] uppercase tracking-wider mb-4">
                 Legal &amp; Privacy
-              </h4>
+              </p>
               <ul className="space-y-2.5 text-xs text-[#5d5c73]">
                 <li>
                   <Link
@@ -839,5 +861,6 @@ export default async function HomePage() {
       </footer>
       </div>
     </PageTransition>
+    </>
   );
 }

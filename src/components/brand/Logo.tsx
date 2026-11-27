@@ -31,11 +31,11 @@ export function LogoImage({
       className={`relative shrink-0 overflow-hidden select-none transition-transform duration-300 ${config.class} ${className}`}
     >
       <Image
-        src="/logo.png"
+        src="/logo-96.webp"
         alt="Qoncepto Logo"
         width={config.px}
         height={config.px}
-        priority
+        preload
         className="h-full w-full object-contain"
       />
     </div>

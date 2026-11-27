@@ -551,9 +551,9 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         </button>
 
         <div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
             Verify your email
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-[#717588] mt-1.5">
             Enter the 6-digit code sent to{" "}
             <span className="font-bold text-[#171b2a]">{email.trim()}</span>
@@ -645,9 +645,9 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   // =======================================
   return (
     <div className="w-full animate-auth-fade-in">
-      <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a] mb-6">
+      <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a] mb-6">
         {isSignIn ? "Sign In" : "Create Account"}
-      </h2>
+      </h1>
 
       {statusBanner && (
         <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center gap-2">

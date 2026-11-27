@@ -4,13 +4,15 @@ import { LegalHeader } from "@/components/legal/LegalHeader";
 import { LegalFooter } from "@/components/legal/LegalFooter";
 import { LegalTableOfContents, type TocItem } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { ShieldCheck, Lock, CheckCircle2, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Student Privacy Policy | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Student Privacy Policy",
   description:
     "Learn how Qoncepto protects student privacy, academic curriculum data, payment safety, and account security. We do not sell student data or use third-party advertising trackers.",
-};
+  path: "/privacy",
+});
 
 const PRIVACY_TOC_ITEMS: TocItem[] = [
   { id: "core-philosophy", number: "01", label: "Core Privacy Philosophy" },

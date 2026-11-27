@@ -1,15 +1,22 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { SingleSessionGuard } from "@/components/auth/SingleSessionGuard";
 import StudentOnboarding from "@/components/auth/StudentOnboarding";
 import { verifyEmailSecurityOnServer } from "@/app/(auth)/actions";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
+import { NO_INDEX_ROBOTS } from "@/lib/seo/config";
 import {
   createServerSupabaseClient,
   getAuthenticatedUser,
 } from "@/lib/supabase/server";
 import { PageTransition } from "@/components/ui/ViewTransitions";
 import { getUniversities } from "./actions";
+
+export const metadata: Metadata = {
+  title: "Curriculum Onboarding",
+  robots: NO_INDEX_ROBOTS,
+};
 
 export default async function OnboardingPage() {
   const user = await getAuthenticatedUser();

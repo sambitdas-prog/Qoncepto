@@ -7,9 +7,11 @@ import { verifyAndConsumeDrmTicket } from "@/lib/notes/drm-ticket";
 import {
   isHlsManifestPath,
   isSafeHlsSegmentName,
+  parseHlsPlaylistDurationSeconds,
   resolveHlsSegmentPath,
   rewriteHlsManifestSegments,
 } from "@/lib/notes/hls-manifest";
+import { syncTopicVideoDuration } from "@/lib/notes/video-duration";
 import {
   buildCanonicalR2VideoPath,
   fetchPrivateStudyStream,
@@ -260,6 +262,18 @@ export async function GET(
     }
 
     const rawManifest = await new Response(manifestStream.body).text();
+
+    // Record the authoritative lecture length (from the R2 playlist) for the
+    // watch-hour heartbeat cap. Edge-cache marker makes this a no-op on repeat loads.
+    try {
+      await syncTopicVideoDuration(
+        topicId,
+        parseHlsPlaylistDurationSeconds(rawManifest)
+      );
+    } catch {
+      // Never block playback on telemetry bookkeeping.
+    }
+
     const rewrittenManifest = rewriteHlsManifestSegments(
       rawManifest,
       topicId,

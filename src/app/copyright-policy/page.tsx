@@ -7,13 +7,15 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import { Copyright, ShieldAlert, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Copyright & IP Policy | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Copyright & IP Policy",
   description:
     "Learn about Qoncepto's intellectual property ownership, university curriculum attribution, digital forensic watermarking, and anti-piracy enforcement under Indian law.",
-};
+  path: "/copyright-policy",
+});
 
 const COPYRIGHT_TOC_ITEMS: TocItem[] = [
   { id: "proprietary-ip", number: "01", label: "Proprietary Platform IP" },

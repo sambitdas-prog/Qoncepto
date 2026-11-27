@@ -7,6 +7,7 @@ import {
   type TocItem,
 } from "@/components/legal/LegalTableOfContents";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import { createPageMetadata } from "@/lib/seo/config";
 import {
   ReceiptText,
   ShieldAlert,
@@ -15,11 +16,12 @@ import {
   Mail,
 } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Refund & Cancellation Policy | Qoncepto",
+export const metadata: Metadata = createPageMetadata({
+  title: "Refund & Cancellation Policy",
   description:
     "Review Qoncepto's strict No-Refund and No-Cancellation policy once a batch is activated, along with our one-time wrong-batch replacement guidelines and gateway debit reconciliation.",
-};
+  path: "/refund-policy",
+});
 
 const REFUND_TOC_ITEMS: TocItem[] = [
   { id: "nature-of-services", number: "01", label: "Nature of Digital Services" },

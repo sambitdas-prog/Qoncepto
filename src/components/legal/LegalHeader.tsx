@@ -118,49 +118,53 @@ export function LegalHeader({ activeTab }: LegalHeaderProps) {
                     />
                   </button>
 
-                  {isOpen && (
+                  <div
+                    aria-hidden={!isOpen}
+                    className={`absolute ${alignClass} top-full pt-2 z-50 transition-all duration-150 ${
+                      isOpen
+                        ? "opacity-100 visible pointer-events-auto translate-y-0"
+                        : "opacity-0 invisible pointer-events-none -translate-y-1"
+                    }`}
+                  >
                     <div
-                      className={`absolute ${alignClass} top-full pt-2 z-50`}
+                      role="menu"
+                      aria-label={branch.label}
+                      className="w-68 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-900/5"
                     >
-                      <div
-                        role="menu"
-                        aria-label={branch.label}
-                        className="w-68 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-900/5"
-                      >
-                        <div className="space-y-0.5">
-                          {branch.items.map((item) => {
-                            const isActive = item.key === activeTab;
-                            return (
-                              <Link
-                                key={item.key}
-                                href={item.href}
-                                role="menuitem"
-                                onClick={() => setOpenBranch(null)}
-                                className={`block rounded-lg px-3 py-2.5 transition-colors ${
+                      <div className="space-y-0.5">
+                        {branch.items.map((item) => {
+                          const isActive = item.key === activeTab;
+                          return (
+                            <Link
+                              key={item.key}
+                              href={item.href}
+                              role="menuitem"
+                              tabIndex={isOpen ? 0 : -1}
+                              onClick={() => setOpenBranch(null)}
+                              className={`block rounded-lg px-3 py-2.5 transition-colors ${
+                                isActive
+                                  ? "bg-slate-900 text-white"
+                                  : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950"
+                              }`}
+                            >
+                              <span className="block text-[13px] font-semibold leading-snug">
+                                {item.label}
+                              </span>
+                              <span
+                                className={`block text-[11.5px] mt-0.5 leading-snug ${
                                   isActive
-                                    ? "bg-slate-900 text-white"
-                                    : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950"
+                                    ? "text-slate-300"
+                                    : "text-slate-500"
                                 }`}
                               >
-                                <span className="block text-[13px] font-semibold leading-snug">
-                                  {item.label}
-                                </span>
-                                <span
-                                  className={`block text-[11.5px] mt-0.5 leading-snug ${
-                                    isActive
-                                      ? "text-slate-300"
-                                      : "text-slate-500"
-                                  }`}
-                                >
-                                  {item.description}
-                                </span>
-                              </Link>
-                            );
-                          })}
-                        </div>
+                                {item.description}
+                              </span>
+                            </Link>
+                          );
+                        })}
                       </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })}

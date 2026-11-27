@@ -52,6 +52,44 @@ export function rewriteHlsManifestSegments(
     .join("\n");
 }
 
+/** Upper bound for a single lecture (12 h) — anything longer is treated as a corrupt playlist. */
+const MAX_LECTURE_DURATION_SECONDS = 12 * 60 * 60;
+
+/**
+ * Computes the authoritative lecture length from an HLS media playlist stored in R2
+ * by summing every `#EXTINF:<seconds>,` segment duration.
+ *
+ * Returns `null` for master playlists (`#EXT-X-STREAM-INF`), live/event playlists
+ * without `#EXT-X-ENDLIST`, or playlists with no valid segment durations.
+ */
+export function parseHlsPlaylistDurationSeconds(
+  manifestText: string | null | undefined
+): number | null {
+  if (!manifestText || !manifestText.includes("#EXTM3U")) return null;
+  if (manifestText.includes("#EXT-X-STREAM-INF")) return null;
+  if (!manifestText.includes("#EXT-X-ENDLIST")) return null;
+
+  let total = 0;
+  let segments = 0;
+
+  for (const rawLine of manifestText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("#EXTINF:")) continue;
+
+    const value = Number.parseFloat(line.slice("#EXTINF:".length).split(",")[0]);
+    if (!Number.isFinite(value) || value < 0) return null;
+
+    total += value;
+    segments += 1;
+  }
+
+  if (segments === 0) return null;
+
+  const rounded = Math.round(total);
+  if (rounded <= 0 || rounded > MAX_LECTURE_DURATION_SECONDS) return null;
+  return rounded;
+}
+
 /**
  * Signs an HMAC-SHA256 token compatible with `workers/media-gatekeeper`
  * bound to a specific lecture directory prefix and expiration timestamp.
