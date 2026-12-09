@@ -1,17 +1,19 @@
 {
-  "name": "qoncepto-media-gatekeeper",
-  "main": "src/index.ts",
-  "compatibility_date": "2025-03-25",
-  "observability": {
-    "enabled": true
-  },
-  "r2_buckets": [
-    {
-      "binding": "MEDIA_BUCKET",
-      "bucket_name": "videos-bucket"
-    }
-  ],
-  "vars": {
-    "ALLOWED_ORIGIN": "https://qoncepto.com,https://www.qoncepto.com,https://studio.qoncepto.com,http://localhost:3001"
-  }
+	"name": "qoncepto-media-gatekeeper",
+	"main": "src/index.ts",
+	"compatibility_date": "2025-03-25",
+	"observability": {
+		"enabled": true
+	},
+	"r2_buckets": [
+		{
+			"binding": "MEDIA_BUCKET",
+			"bucket_name": "videos-bucket"
+		}
+	],
+	"vars": {
+		"ALLOWED_ORIGIN": "https://qoncepto.com,https://www.qoncepto.com,https://studio.qoncepto.com,http://localhost:3001"
+	},
+	"workers_dev": false,
+	"preview_urls": false
 }
