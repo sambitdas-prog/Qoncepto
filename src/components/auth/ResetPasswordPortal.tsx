@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -87,6 +87,10 @@ export function ResetPasswordPortal({
 
   const [isNavigatingDashboard, setIsNavigatingDashboard] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [completedReason, setCompletedReason] = useState<
+    "password_updated" | "dashboard" | null
+  >(null);
   const [formError, setFormError] = useState("");
   const [statusBanner, setStatusBanner] = useState("");
   const [isSessionChecking, setIsSessionChecking] = useState(
@@ -99,6 +103,22 @@ export function ResetPasswordPortal({
     initialError || ""
   );
 
+  // Latch once recovery has been verified on this mount (via server grant OR implicit
+  // hash exchange) or completed, so Next.js's automatic post-Server-Action RSC re-render
+  // (after burning the one-time `qoncepto_recovery_grant` cookie) can NEVER flip the UI
+  // to "Recovery Link Expired" while redirecting to the dashboard.
+  const hasVerifiedRecoveryRef = useRef(initialRecoveryValid);
+  const completedRef = useRef(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
   const pwdStrength = getPasswordStrengthInfo(newPassword);
   const passwordsMatch =
     confirmPassword.length > 0 && newPassword === confirmPassword;
@@ -108,7 +128,16 @@ export function ResetPasswordPortal({
   // Support implicit `#access_token=...&refresh_token=...&type=recovery` hash links
   // by exchanging them server-side into an HttpOnly HMAC recovery grant + device lock.
   useEffect(() => {
-    if (initialRecoveryValid || initialError) {
+    if (initialRecoveryValid) {
+      hasVerifiedRecoveryRef.current = true;
+      return;
+    }
+    if (
+      initialError ||
+      hasVerifiedRecoveryRef.current ||
+      completedRef.current ||
+      isCompleted
+    ) {
       return;
     }
 
@@ -166,6 +195,7 @@ export function ResetPasswordPortal({
               "This password reset link is invalid, expired, or has already been used."
           );
         } else {
+          hasVerifiedRecoveryRef.current = true;
           setIsSessionInvalid(false);
         }
       } catch {
@@ -186,11 +216,12 @@ export function ResetPasswordPortal({
     return () => {
       mounted = false;
     };
-  }, [initialRecoveryValid, initialError]);
+  }, [initialRecoveryValid, initialError, isCompleted]);
 
   const handleDirectToDashboard = async () => {
     setIsNavigatingDashboard(true);
     setFormError("");
+    let succeeded = false;
     try {
       const result = await completeRecoveryContinueToDashboardAction(
         typeof navigator !== "undefined" ? navigator.userAgent : "Web Browser"
@@ -202,10 +233,17 @@ export function ResetPasswordPortal({
         );
         return;
       }
-      router.push("/app/dashboard");
+      succeeded = true;
+      completedRef.current = true;
+      setCompletedReason("dashboard");
+      setIsCompleted(true);
+      setIsSessionInvalid(false);
+      router.replace("/app/dashboard");
       router.refresh();
     } finally {
-      setIsNavigatingDashboard(false);
+      if (!succeeded) {
+        setIsNavigatingDashboard(false);
+      }
     }
   };
 
@@ -226,6 +264,7 @@ export function ResetPasswordPortal({
       return;
     }
 
+    let succeeded = false;
     try {
       setIsSubmitting(true);
 
@@ -243,12 +282,17 @@ export function ResetPasswordPortal({
         return;
       }
 
+      succeeded = true;
+      completedRef.current = true;
+      setCompletedReason("password_updated");
+      setIsCompleted(true);
+      setIsSessionInvalid(false);
       setStatusBanner(
         "Password successfully updated! Redirecting to your dashboard..."
       );
 
-      setTimeout(() => {
-        router.push("/app/dashboard");
+      redirectTimerRef.current = setTimeout(() => {
+        router.replace("/app/dashboard");
         router.refresh();
       }, 900);
     } catch (err) {
@@ -258,9 +302,42 @@ export function ResetPasswordPortal({
           : "Unable to update password right now."
       );
     } finally {
-      setIsSubmitting(false);
+      if (!succeeded) {
+        setIsSubmitting(false);
+      }
     }
   };
+
+  // Completed recovery transition — takes absolute precedence so a post-Server-Action
+  // RSC re-render (after burning the one-time grant cookie) can NEVER flash the
+  // "Recovery Link Expired" state while navigating to the dashboard.
+  if (isCompleted) {
+    return (
+      <div className="w-full py-6 space-y-5 text-center">
+        <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shadow-2xs">
+          <CheckCircle2 className="h-6 w-6" />
+        </div>
+
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#171b2a]">
+            {completedReason === "password_updated"
+              ? "Password Updated"
+              : "Session Verified"}
+          </h1>
+          <p className="text-xs sm:text-sm text-[#717588] mt-2 leading-relaxed max-w-[320px] mx-auto">
+            {completedReason === "password_updated"
+              ? "Your password has been securely updated. Redirecting you to your dashboard..."
+              : "Taking you straight to your student dashboard..."}
+          </p>
+        </div>
+
+        <div className="inline-flex items-center justify-center gap-2 text-xs font-bold text-[#5B4DFF]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Opening dashboard...</span>
+        </div>
+      </div>
+    );
+  }
 
   // Checking session state
   if (isSessionChecking) {
