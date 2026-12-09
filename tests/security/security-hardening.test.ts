@@ -1,0 +1,710 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  constantTimeEqual,
+  escapeHtml,
+  hmacSha256Hex,
+  isValidUuidLike,
+  sha256Hex,
+} from "@/lib/security/crypto-edge";
+import {
+  checkVerifiedStudentIdentity,
+  verifyUserDeviceSession,
+} from "@/lib/security/device-session";
+import {
+  createDrmStreamTicket,
+  deriveTicketAesKeyHex,
+  encryptPdfPayload,
+  getDrmSigningSecret,
+  verifyAndConsumeDrmTicket,
+} from "@/lib/notes/drm-ticket";
+import {
+  isSafeHlsSegmentName,
+  rewriteHlsManifestSegments,
+  signMediaGatekeeperUrl,
+} from "@/lib/notes/hls-manifest";
+import {
+  createRecoveryGrantToken,
+  createSignedCooldownToken,
+  verifyRecoveryGrantToken,
+  verifySignedCooldownActive,
+} from "@/lib/security/session-lock";
+import mediaGatekeeperWorker from "../../workers/media-gatekeeper/src/index";
+import { GET as unitPdfRouteGet } from "@/app/api/notes/unit-pdf/[unitId]/route";
+import { NextRequest } from "next/server";
+
+const TEST_SECRET = "a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef";
+const TEST_USER_ID = "11111111-1111-4111-8111-111111111111";
+const TEST_TOPIC_ID = "22222222-2222-4222-8222-222222222222";
+const TEST_DEVICE_HASH = "f".repeat(64);
+
+describe("Zero-Trust Security Primitives (crypto-edge)", () => {
+  it("computes deterministic SHA-256 and HMAC-SHA256 digests and compares in constant time", async () => {
+    const h1 = await sha256Hex("qoncepto-token-123");
+    const h2 = await sha256Hex("qoncepto-token-123");
+    const h3 = await sha256Hex("qoncepto-token-456");
+
+    expect(h1).toHaveLength(64);
+    expect(constantTimeEqual(h1, h2)).toBe(true);
+    expect(constantTimeEqual(h1, h3)).toBe(false);
+    expect(constantTimeEqual(h1, "short")).toBe(false);
+
+    const mac1 = await hmacSha256Hex(TEST_SECRET, "payload");
+    const mac2 = await hmacSha256Hex(TEST_SECRET, "payload");
+    const mac3 = await hmacSha256Hex(TEST_SECRET, "tampered");
+    expect(mac1).toHaveLength(64);
+    expect(constantTimeEqual(mac1, mac2)).toBe(true);
+    expect(constantTimeEqual(mac1, mac3)).toBe(false);
+  });
+
+  it("validates UUIDs strictly and rejects PostgREST filter-injection payloads", () => {
+    expect(isValidUuidLike(TEST_USER_ID)).toBe(true);
+    expect(isValidUuidLike("00000000-0000-0000-0000-000000000001")).toBe(true);
+    expect(isValidUuidLike(`${TEST_USER_ID},is_active.eq.false`)).toBe(false);
+    expect(isValidUuidLike("not-a-uuid")).toBe(false);
+    expect(isValidUuidLike(null)).toBe(false);
+  });
+
+  it("escapes HTML special characters against reflected XSS", () => {
+    expect(escapeHtml(`<img src=x onerror="alert('xss')">`)).toBe(
+      "&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;"
+    );
+  });
+});
+
+describe("Identity Verification & Tamper-Proof Single-Device Lock (device-session)", () => {
+  it("blocks anonymous, unconfirmed, and disposable email accounts", () => {
+    expect(
+      checkVerifiedStudentIdentity({
+        is_anonymous: true,
+        email: "student@gmail.com",
+        email_confirmed_at: "2026-01-01T00:00:00Z",
+        phone: undefined,
+        phone_confirmed_at: undefined,
+      })
+    ).toEqual({ ok: false, reason: "anonymous" });
+
+    expect(
+      checkVerifiedStudentIdentity({
+        is_anonymous: false,
+        email: "student@gmail.com",
+        email_confirmed_at: undefined,
+        phone: undefined,
+        phone_confirmed_at: undefined,
+      })
+    ).toEqual({ ok: false, reason: "unconfirmed_email" });
+
+    expect(
+      checkVerifiedStudentIdentity({
+        is_anonymous: false,
+        email: "attacker@mailinator.com",
+        email_confirmed_at: "2026-01-01T00:00:00Z",
+        phone: undefined,
+        phone_confirmed_at: undefined,
+      })
+    ).toEqual({ ok: false, reason: "disposable_email" });
+
+    expect(
+      checkVerifiedStudentIdentity({
+        is_anonymous: false,
+        email: "verified.student@gmail.com",
+        email_confirmed_at: "2026-01-01T00:00:00Z",
+        phone: undefined,
+        phone_confirmed_at: undefined,
+      })
+    ).toEqual({ ok: true });
+  });
+
+  it("fails closed when app_metadata.active_device_hash is missing, revoked, or mismatched, and ignores client user_metadata", async () => {
+    const rawToken = "a".repeat(64);
+    const validHash = await sha256Hex(rawToken);
+
+    // Direct GoTrue login (no app_metadata.active_device_hash) MUST fail closed
+    // even if attacker wrote matching active_device_token into client-writable user_metadata!
+    const spoofedUser = {
+      app_metadata: {},
+      user_metadata: { active_device_token: rawToken },
+    };
+    expect(await verifyUserDeviceSession(spoofedUser, rawToken)).toEqual({
+      valid: false,
+      reason: "missing_server_session",
+    });
+
+    // Signed-out session carries a "revoked:<random>" tombstone
+    const revokedUser = {
+      app_metadata: { active_device_hash: "revoked:deadbeef12345678" },
+    };
+    expect(await verifyUserDeviceSession(revokedUser, rawToken)).toEqual({
+      valid: false,
+      reason: "revoked",
+    });
+
+    // Valid app_metadata hash with missing cookie
+    const activeUser = {
+      app_metadata: { active_device_hash: validHash },
+    };
+    expect(await verifyUserDeviceSession(activeUser, null)).toEqual({
+      valid: false,
+      reason: "missing_cookie",
+    });
+
+    // Valid app_metadata hash with wrong cookie (replaced device)
+    expect(await verifyUserDeviceSession(activeUser, "b".repeat(64))).toEqual({
+      valid: false,
+      reason: "mismatch",
+    });
+
+    // Valid app_metadata hash with exact matching cookie
+    expect(await verifyUserDeviceSession(activeUser, rawToken)).toEqual({
+      valid: true,
+      deviceHash: validHash,
+    });
+  });
+
+  it("signs and verifies HttpOnly recovery grant tokens and feedback cooldown tokens", async () => {
+    const grant = await createRecoveryGrantToken(TEST_USER_ID);
+    expect(await verifyRecoveryGrantToken(grant, TEST_USER_ID)).toBe(true);
+    expect(await verifyRecoveryGrantToken(grant, TEST_TOPIC_ID)).toBe(false);
+    expect(await verifyRecoveryGrantToken(`${grant}tampered`, TEST_USER_ID)).toBe(
+      false
+    );
+
+    const cooldown = await createSignedCooldownToken(TEST_USER_ID, 60);
+    const active = await verifySignedCooldownActive(cooldown, TEST_USER_ID);
+    expect(active.active).toBe(true);
+    expect(active.remainingSeconds).toBeGreaterThan(0);
+
+    const wrongUser = await verifySignedCooldownActive(cooldown, TEST_TOPIC_ID);
+    expect(wrongUser.active).toBe(false);
+  });
+});
+
+describe("DRM Tickets (drm-ticket)", () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.unstubAllEnvs();
+  });
+
+  it("verifies device-bound tickets, rejects tampering/cross-user/cross-device/replay, and enforces nonce burn", () => {
+    vi.stubEnv("DRM_SIGNING_SECRET", TEST_SECRET);
+
+    const ticket = createDrmStreamTicket({
+      userId: TEST_USER_ID,
+      deviceToken: TEST_DEVICE_HASH,
+      topicId: TEST_TOPIC_ID,
+      intent: "view",
+      ttlSeconds: 60,
+    });
+
+    // Wrong user rejected
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket,
+        expectedUserId: "33333333-3333-4333-8333-333333333333",
+        expectedDeviceToken: TEST_DEVICE_HASH,
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "view",
+        consumeNonce: false,
+      }).valid
+    ).toBe(false);
+
+    // Wrong device hash rejected
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket,
+        expectedUserId: TEST_USER_ID,
+        expectedDeviceToken: "e".repeat(64),
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "view",
+        consumeNonce: false,
+      }).valid
+    ).toBe(false);
+
+    // Wrong intent rejected
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket,
+        expectedUserId: TEST_USER_ID,
+        expectedDeviceToken: TEST_DEVICE_HASH,
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "video",
+        consumeNonce: false,
+      }).valid
+    ).toBe(false);
+
+    // Tampered signature rejected
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket: `${ticket.slice(0, -4)}XXXX`,
+        expectedUserId: TEST_USER_ID,
+        expectedDeviceToken: TEST_DEVICE_HASH,
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "view",
+        consumeNonce: false,
+      }).valid
+    ).toBe(false);
+
+    // First valid consumption succeeds
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket,
+        expectedUserId: TEST_USER_ID,
+        expectedDeviceToken: TEST_DEVICE_HASH,
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "view",
+        consumeNonce: true,
+      }).valid
+    ).toBe(true);
+
+    // Replay of consumed one-time ticket is blocked
+    expect(
+      verifyAndConsumeDrmTicket({
+        ticket,
+        expectedUserId: TEST_USER_ID,
+        expectedDeviceToken: TEST_DEVICE_HASH,
+        expectedTopicId: TEST_TOPIC_ID,
+        expectedIntent: "view",
+        consumeNonce: true,
+      }).valid
+    ).toBe(false);
+  });
+
+  it("fails closed in production when DRM_SIGNING_SECRET is missing or shorter than 32 chars", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DRM_SIGNING_SECRET", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_public_key_value_should_never_be_used");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", TEST_SECRET);
+
+    expect(() => getDrmSigningSecret()).toThrow(/DRM_SIGNING_SECRET/);
+
+    vi.stubEnv("DRM_SIGNING_SECRET", "too-short-secret");
+    expect(() => getDrmSigningSecret()).toThrow(/DRM_SIGNING_SECRET/);
+
+    vi.stubEnv("DRM_SIGNING_SECRET", TEST_SECRET);
+    expect(getDrmSigningSecret()).toBe(TEST_SECRET);
+  });
+
+  it("encrypts unit PDF bytes with per-ticket AES-256-GCM, hides %PDF magic bytes, and round-trips via Web Crypto", async () => {
+    vi.stubEnv("DRM_SIGNING_SECRET", TEST_SECRET);
+
+    const ticketA = createDrmStreamTicket({
+      userId: TEST_USER_ID,
+      deviceToken: TEST_DEVICE_HASH,
+      topicId: TEST_TOPIC_ID,
+      intent: "unit_view",
+      ttlSeconds: 60,
+    });
+    const ticketB = createDrmStreamTicket({
+      userId: TEST_USER_ID,
+      deviceToken: TEST_DEVICE_HASH,
+      topicId: TEST_TOPIC_ID,
+      intent: "unit_view",
+      ttlSeconds: 60,
+    });
+
+    const keyA = deriveTicketAesKeyHex(ticketA);
+    const keyB = deriveTicketAesKeyHex(ticketB);
+    expect(keyA).toHaveLength(64);
+    expect(keyA).not.toBe(keyB);
+
+    const samplePdf = new TextEncoder().encode(
+      "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"
+    );
+    const encrypted = encryptPdfPayload(samplePdf, keyA);
+
+    // Must not start with %PDF or contain plaintext PDF markers
+    expect(encrypted.subarray(0, 5).toString("utf8")).not.toBe("%PDF-");
+    expect(encrypted.toString("utf8")).not.toContain("%PDF-1.7");
+    expect(encrypted.byteLength).toBe(12 + samplePdf.byteLength + 16);
+
+    // Browser Web Crypto AES-GCM decryption round-trip succeeds with matching key
+    const iv = new Uint8Array(encrypted.subarray(0, 12));
+    const cipherWithTag = new Uint8Array(encrypted.subarray(12));
+    const rawKeyA = new Uint8Array(Buffer.from(keyA, "hex"));
+    const cryptoKeyA = await globalThis.crypto.subtle.importKey(
+      "raw",
+      rawKeyA,
+      { name: "AES-GCM" },
+      false,
+      ["decrypt"]
+    );
+    const decrypted = new Uint8Array(
+      await globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        cryptoKeyA,
+        cipherWithTag
+      )
+    );
+    expect(Buffer.from(decrypted).toString("utf8")).toBe(
+      "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"
+    );
+
+    // Wrong ticket key must fail AES-GCM authentication
+    const rawKeyB = new Uint8Array(Buffer.from(keyB, "hex"));
+    const cryptoKeyB = await globalThis.crypto.subtle.importKey(
+      "raw",
+      rawKeyB,
+      { name: "AES-GCM" },
+      false,
+      ["decrypt"]
+    );
+    await expect(
+      globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        cryptoKeyB,
+        cipherWithTag
+      )
+    ).rejects.toThrow();
+
+    // Tampered ciphertext byte must fail AES-GCM authentication
+    const tampered = new Uint8Array(cipherWithTag);
+    tampered[0] ^= 0xff;
+    await expect(
+      globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        cryptoKeyA,
+        tampered
+      )
+    ).rejects.toThrow();
+  });
+});
+
+describe("HLS Manifest Rewriting & Gatekeeper URL Signing (hls-manifest)", () => {
+  it("rewrites .ts, .m4s, .mp4, and #EXT-X-KEY / #EXT-X-MAP URIs while blocking traversal", () => {
+    expect(isSafeHlsSegmentName("seg_001.ts")).toBe(true);
+    expect(isSafeHlsSegmentName("init.mp4")).toBe(true);
+    expect(isSafeHlsSegmentName("enc.key")).toBe(true);
+    expect(isSafeHlsSegmentName("../secret.key")).toBe(false);
+    expect(isSafeHlsSegmentName("notes.pdf")).toBe(false);
+
+    const manifest = [
+      "#EXTM3U",
+      '#EXT-X-KEY:METHOD=AES-128,URI="enc.key",IV=0x1234',
+      '#EXT-X-MAP:URI="init.mp4"',
+      "#EXTINF:6.0,",
+      "chunk_001.m4s",
+      "#EXTINF:6.0,",
+      "chunk_002.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const rewritten = rewriteHlsManifestSegments(manifest, TEST_TOPIC_ID, "tkt123");
+    expect(rewritten).toContain(
+      `URI="/api/notes/video/${TEST_TOPIC_ID}?intent=video&ticket=tkt123&segment=enc.key"`
+    );
+    expect(rewritten).toContain(
+      `URI="/api/notes/video/${TEST_TOPIC_ID}?intent=video&ticket=tkt123&segment=init.mp4"`
+    );
+    expect(rewritten).toContain(
+      `/api/notes/video/${TEST_TOPIC_ID}?intent=video&ticket=tkt123&segment=chunk_001.m4s`
+    );
+    expect(rewritten).toContain(
+      `/api/notes/video/${TEST_TOPIC_ID}?intent=video&ticket=tkt123&segment=chunk_002.ts`
+    );
+  });
+
+  it("refuses to sign gatekeeper URLs with short or missing secrets", () => {
+    expect(() =>
+      signMediaGatekeeperUrl({
+        baseUrl: "https://media.qoncepto.in",
+        storagePath: "makaut/cs101/unit1/playlist.m3u8",
+        secret: "short",
+      })
+    ).toThrow(/MEDIA_SIGNING_SECRET/);
+  });
+});
+
+describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => {
+  const originalCaches = (globalThis as unknown as { caches?: unknown }).caches;
+
+  afterEach(() => {
+    (globalThis as unknown as { caches?: unknown }).caches = originalCaches;
+  });
+
+  function createMockEnv(overrides?: Partial<{ ALLOWED_ORIGIN: string; MEDIA_SIGNING_SECRET: string }>) {
+    const store = new Map<string, Uint8Array>([
+      [
+        "makaut/cs101/lecture1/playlist.m3u8",
+        new TextEncoder().encode("#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n"),
+      ],
+      [
+        "makaut/cs101/lecture1/v1/master.m3u8",
+        new TextEncoder().encode(
+          "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2600000,RESOLUTION=1280x720\n720p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1100000,RESOLUTION=854x480\n480p.m3u8\n"
+        ),
+      ],
+      [
+        "makaut/cs101/lecture1/v1/720p.m3u8",
+        new TextEncoder().encode("#EXTM3U\n#EXTINF:6.0,\n720p_00001.ts\n#EXT-X-ENDLIST\n"),
+      ],
+      [
+        "makaut/cs101/lecture2/v1/720p.m3u8",
+        new TextEncoder().encode("#EXTM3U\n#EXTINF:6.0,\n720p_00001.ts\n#EXT-X-ENDLIST\n"),
+      ],
+      ["makaut/cs101/lecture1/seg0.ts", new Uint8Array([0x47, 0x40, 0x11, 0x10])],
+      ["makaut/cs101/lecture1/enc.key", new Uint8Array(16).fill(0xab)],
+    ]);
+
+    return {
+      MEDIA_SIGNING_SECRET: TEST_SECRET,
+      ALLOWED_ORIGIN: "https://qoncepto.in",
+      MEDIA_BUCKET: {
+        async get(key: string) {
+          const bytes = store.get(key);
+          if (!bytes) return null;
+          return {
+            size: bytes.byteLength,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(bytes);
+                controller.close();
+              },
+            }),
+          };
+        },
+      },
+      ...overrides,
+    };
+  }
+
+  function createMockCache() {
+    const cacheMap = new Map<string, { status: number; headers: Headers; bytes: Uint8Array }>();
+    const putKeys: string[] = [];
+
+    const mockDefaultCache = {
+      async match(req: Request) {
+        const entry = cacheMap.get(req.url);
+        if (!entry) return undefined;
+        return new Response(new Uint8Array(entry.bytes), {
+          status: entry.status,
+          headers: new Headers(entry.headers),
+        });
+      },
+      async put(req: Request, res: Response) {
+        putKeys.push(req.url);
+        const buf = new Uint8Array(await res.arrayBuffer());
+        cacheMap.set(req.url, {
+          status: res.status,
+          headers: new Headers(res.headers),
+          bytes: buf,
+        });
+      },
+    };
+
+    (globalThis as unknown as { caches: { default: typeof mockDefaultCache } }).caches = {
+      default: mockDefaultCache,
+    };
+
+    return { cacheMap, putKeys };
+  }
+
+  it("blocks unauthenticated requests to cached .ts segments (fixes P0-1 cache auth bypass) and NEVER caches .key files", async () => {
+    const env = createMockEnv();
+    const { putKeys } = createMockCache();
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) };
+
+    // 1. Authorized student fetches signed .m3u8 playlist -> receives scoped HttpOnly video_session cookie
+    const signedUrl = signMediaGatekeeperUrl({
+      baseUrl: "https://media.qoncepto.in",
+      storagePath: "makaut/cs101/lecture1/playlist.m3u8",
+      ttlSeconds: 120,
+      secret: TEST_SECRET,
+    });
+
+    const playlistRes = await mediaGatekeeperWorker.fetch(
+      new Request(signedUrl, {
+        headers: { Origin: "https://qoncepto.in" },
+      }),
+      env,
+      ctx
+    );
+    expect(playlistRes.status).toBe(200);
+    const setCookie = playlistRes.headers.get("Set-Cookie") || "";
+    expect(setCookie).toContain("video_session=");
+    expect(setCookie).toContain("HttpOnly");
+    const sessionCookiePair = setCookie.split(";")[0];
+
+    // 2. Authorized student fetches seg0.ts -> 200 OK, populates internal edge cache, returns private no-store to client
+    const authedSegRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts", {
+        headers: { Cookie: sessionCookiePair, Origin: "https://qoncepto.in" },
+      }),
+      env,
+      ctx
+    );
+    expect(authedSegRes.status).toBe(200);
+    expect(authedSegRes.headers.get("Cache-Control")).toContain("private");
+    expect(authedSegRes.headers.get("Cache-Control")).toContain("no-store");
+    await authedSegRes.arrayBuffer();
+    await Promise.all(pending);
+    expect(putKeys.some((k) => k.endsWith("/seg0.ts"))).toBe(true);
+
+    // 3. Unauthenticated attacker requests the NOW-CACHED seg0.ts -> MUST return 403 (NOT 200!)
+    const unauthSegRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts"),
+      env,
+      ctx
+    );
+    expect(unauthSegRes.status).toBe(403);
+
+    // 4. Authorized student fetches enc.key -> 200 OK, NEVER stored in edge cache
+    const authedKeyRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/enc.key", {
+        headers: { Cookie: sessionCookiePair },
+      }),
+      env,
+      ctx
+    );
+    expect(authedKeyRes.status).toBe(200);
+    expect(authedKeyRes.headers.get("Cache-Control")).toContain("no-store");
+    await authedKeyRes.arrayBuffer();
+    expect(putKeys.some((k) => k.endsWith("/enc.key"))).toBe(false);
+
+    // 5. Unauthenticated request to enc.key -> 403
+    const unauthKeyRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/enc.key"),
+      env,
+      ctx
+    );
+    expect(unauthKeyRes.status).toBe(403);
+  });
+
+  it("blocks wildcard CORS credentials, encoded path traversal, and missing signing secret", async () => {
+    const ctx = { waitUntil: () => {} };
+
+    // Missing/weak secret fails closed with 500
+    const badSecretEnv = createMockEnv({ MEDIA_SIGNING_SECRET: "short" });
+    const res500 = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts"),
+      badSecretEnv,
+      ctx
+    );
+    expect(res500.status).toBe(500);
+
+    // Wildcard ALLOWED_ORIGIN must NEVER reflect Access-Control-Allow-Credentials: true
+    const wildcardEnv = createMockEnv({ ALLOWED_ORIGIN: "*" });
+    const corsRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts", {
+        method: "OPTIONS",
+        headers: { Origin: "https://evil.example" },
+      }),
+      wildcardEnv,
+      ctx
+    );
+    expect(corsRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(corsRes.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+
+    // Encoded traversal (%2f / %252e%252e) returns 400
+    const env = createMockEnv();
+    const traversalRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/..%2fsecret.key"),
+      env,
+      ctx
+    );
+    expect(traversalRes.status).toBe(400);
+  });
+
+  it("authorizes ABR child playlists (720p.m3u8) via scoped video_session cookie while blocking cross-lecture replay and tampered tokens", async () => {
+    const env = createMockEnv({
+      ALLOWED_ORIGIN: "https://qoncepto.com,https://studio.qoncepto.com",
+    });
+    const ctx = { waitUntil: () => {} };
+
+    // 1. Master playlist signed fetch from Studio verification player
+    const signedMasterUrl = signMediaGatekeeperUrl({
+      baseUrl: "https://media.qoncepto.in",
+      storagePath: "makaut/cs101/lecture1/v1/master.m3u8",
+      ttlSeconds: 120,
+      secret: TEST_SECRET,
+    });
+
+    const masterRes = await mediaGatekeeperWorker.fetch(
+      new Request(signedMasterUrl, {
+        headers: { Origin: "https://studio.qoncepto.com" },
+      }),
+      env,
+      ctx
+    );
+    expect(masterRes.status).toBe(200);
+    expect(masterRes.headers.get("Access-Control-Allow-Origin")).toBe(
+      "https://studio.qoncepto.com"
+    );
+    const cookiePair = (masterRes.headers.get("Set-Cookie") || "").split(";")[0];
+    expect(cookiePair).toContain("video_session=");
+
+    // 2. Child 720p.m3u8 in the same v1/ folder succeeds using only the scoped cookie
+    const child720Res = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8", {
+        headers: {
+          Cookie: cookiePair,
+          Origin: "https://studio.qoncepto.com",
+        },
+      }),
+      env,
+      ctx
+    );
+    expect(child720Res.status).toBe(200);
+    expect(child720Res.headers.get("Set-Cookie")).toBeNull();
+
+    // 3. Unauthenticated request to child 720p.m3u8 without cookie -> 403
+    const unauthChildRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8"),
+      env,
+      ctx
+    );
+    expect(unauthChildRes.status).toBe(403);
+
+    // 4. Cross-lecture cookie replay on lecture2/v1/720p.m3u8 -> 403
+    const crossLectureRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.in/makaut/cs101/lecture2/v1/720p.m3u8", {
+        headers: { Cookie: cookiePair },
+      }),
+      env,
+      ctx
+    );
+    expect(crossLectureRes.status).toBe(403);
+
+    // 5. Tampered ?token= query parameter MUST fail closed even if valid cookie is present
+    const tamperedQueryRes = await mediaGatekeeperWorker.fetch(
+      new Request(
+        "https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8?token=bad&exp=9999999999",
+        { headers: { Cookie: cookiePair } }
+      ),
+      env,
+      ctx
+    );
+    expect(tamperedQueryRes.status).toBe(403);
+  });
+});
+
+describe("Unit PDF Route Zero-Download Enforcement (/api/notes/unit-pdf/[unitId])", () => {
+  it("permanently blocks ?intent=download and direct navigation requests with 403", async () => {
+    const unitDownloadReq = new NextRequest(
+      `https://qoncepto.com/api/notes/unit-pdf/${TEST_TOPIC_ID}?intent=download&ticket=fake`,
+      {
+        headers: {
+          "x-qoncepto-viewer": "1",
+        },
+      }
+    );
+    const unitDownloadRes = await unitPdfRouteGet(unitDownloadReq, {
+      params: Promise.resolve({ unitId: TEST_TOPIC_ID }),
+    });
+    expect(unitDownloadRes.status).toBe(403);
+
+    const unitDirectNavReq = new NextRequest(
+      `https://qoncepto.com/api/notes/unit-pdf/${TEST_TOPIC_ID}?intent=unit_view&ticket=fake`,
+      {
+        headers: {
+          "sec-fetch-mode": "navigate",
+        },
+      }
+    );
+    const unitDirectNavRes = await unitPdfRouteGet(unitDirectNavReq, {
+      params: Promise.resolve({ unitId: TEST_TOPIC_ID }),
+    });
+    expect(unitDirectNavRes.status).toBe(403);
+  });
+});

@@ -1,10 +1,21 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { completeOnboarding } from "@/app/onboarding/actions";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
 import { isEmailProviderConfigured, sendPlatformEmail } from "@/lib/mail/mailer";
+import {
+  FEEDBACK_COOLDOWN_COOKIE,
+  escapeHtml,
+} from "@/lib/security/crypto-edge";
+import {
+  applyFeedbackCooldownCookie,
+  createSignedCooldownToken,
+  verifySignedCooldownActive,
+} from "@/lib/security/session-lock";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import {
   createServerSupabaseClient,
   getAuthenticatedUser,
@@ -16,21 +27,14 @@ import {
   type FeedbackCategory,
 } from "@/lib/validation/profile";
 
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 const CATEGORY_LABELS: Record<FeedbackCategory, string> = {
   syllabus: "Syllabus / Notes Issue",
   bug: "Bug Report",
   feature: "Feature Suggestion",
   other: "General Question / Feedback",
 };
+
+const FEEDBACK_COOLDOWN_SECONDS = 60;
 
 export async function updateStudentDisplayName(rawName: string): Promise<{
   success: boolean;
@@ -40,7 +44,10 @@ export async function updateStudentDisplayName(rawName: string): Promise<{
 }> {
   const user = await getAuthenticatedUser();
   if (!user) {
-    return { success: false, error: "Your session expired. Please sign in again." };
+    return {
+      success: false,
+      error: "Your session expired. Please sign in again.",
+    };
   }
 
   const parsed = fullNameSchema.safeParse(rawName);
@@ -66,8 +73,10 @@ export async function updateStudentDisplayName(rawName: string): Promise<{
     return { success: false, error: error.message };
   }
 
-  // Keep `public.student_profiles.full_name` in sync even if DB trigger is not installed yet
-  await supabase
+  // Keep `public.student_profiles.full_name` in sync via server-only admin client
+  // (direct client UPDATE on `student_profiles` is revoked under zero-trust RLS).
+  const writeClient = createAdminSupabaseClient() ?? supabase;
+  await writeClient
     .from("student_profiles")
     .update({
       full_name: fullName,
@@ -86,7 +95,10 @@ export async function updateStudentAvatar(rawAvatarUrl: string | null): Promise<
 }> {
   const user = await getAuthenticatedUser();
   if (!user) {
-    return { success: false, error: "Your session expired. Please sign in again." };
+    return {
+      success: false,
+      error: "Your session expired. Please sign in again.",
+    };
   }
 
   const parsed = avatarUrlSchema.safeParse(rawAvatarUrl);
@@ -98,6 +110,33 @@ export async function updateStudentAvatar(rawAvatarUrl: string | null): Promise<
   }
 
   const nextUrl = parsed.data && parsed.data.length > 0 ? parsed.data : null;
+
+  // Enforce strict own-user ownership and configured Supabase origin for external avatar URLs
+  if (nextUrl && nextUrl.startsWith("https://")) {
+    try {
+      const parsedUrl = new URL(nextUrl);
+      const configuredSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+      if (!configuredSupabaseUrl) {
+        return {
+          success: false,
+          error: "Avatar storage origin is not configured.",
+        };
+      }
+      const expectedOrigin = new URL(configuredSupabaseUrl).origin;
+      const requiredPrefix = `/storage/v1/object/public/avatars/${user.id}/avatar.`;
+      if (
+        parsedUrl.origin !== expectedOrigin ||
+        !parsedUrl.pathname.startsWith(requiredPrefix)
+      ) {
+        return {
+          success: false,
+          error: "Avatar URL must belong to your own student storage folder.",
+        };
+      }
+    } catch {
+      return { success: false, error: "Invalid avatar URL." };
+    }
+  }
 
   const supabase = await createServerSupabaseClient();
 
@@ -160,14 +199,30 @@ export async function submitStudentFeedback(input: {
 }> {
   const user = await getAuthenticatedUser();
   if (!user) {
-    return { success: false, error: "Your session expired. Please sign in again." };
+    return {
+      success: false,
+      error: "Your session expired. Please sign in again.",
+    };
+  }
+
+  // Enforce 60-second server-signed HttpOnly cooldown to prevent email relay spam
+  const cookieStore = await cookies();
+  const cooldownCookie =
+    cookieStore.get(FEEDBACK_COOLDOWN_COOKIE)?.value || null;
+  const cooldown = await verifySignedCooldownActive(cooldownCookie, user.id);
+  if (cooldown.active) {
+    return {
+      success: false,
+      error: `Please wait ${cooldown.remainingSeconds} seconds before sending another feedback message.`,
+    };
   }
 
   const parsed = feedbackSchema.safeParse(input);
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message || "Please check your feedback input.",
+      error:
+        parsed.error.issues[0]?.message || "Please check your feedback input.",
     };
   }
 
@@ -180,11 +235,20 @@ export async function submitStudentFeedback(input: {
     process.env.SMTP_USER ||
     PLATFORM_INFO.emails.support;
 
-  const subjectLine = `[Qoncepto Beta · ${categoryLabel}] from ${user.fullName}`;
+  // Strip CR/LF and clamp subject length to prevent SMTP/API header injection
+  const safeStudentName = user.fullName
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .slice(0, 64);
+  const subjectLine = `[Qoncepto Beta · ${categoryLabel}] from ${safeStudentName}`.slice(
+    0,
+    140
+  );
+
   const fallbackMailto = `mailto:${PLATFORM_INFO.emails.support}?subject=${encodeURIComponent(
     subjectLine
   )}&body=${encodeURIComponent(
-    `Student: ${user.fullName} (${user.email})\nAcademic: ${
+    `Student: ${safeStudentName} (${user.email})\nAcademic: ${
       academic
         ? `${academic.university.short_name || academic.university.name} · ${academic.college.name} · ${academic.course.short_name || academic.course.name} ${academic.department.short_name} Sem ${academic.semester.semester_number}`
         : "Not set"
@@ -212,7 +276,7 @@ export async function submitStudentFeedback(input: {
         <h2 style="margin: 0 0 16px 0; font-size: 18px; color: #171b2a;">${escapeHtml(categoryLabel)}</h2>
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 16px; white-space: pre-wrap; font-size: 14px; color: #1e293b; line-height: 1.6;">${escapeHtml(message)}</div>
         <table style="width: 100%; font-size: 12px; color: #475569; border-collapse: collapse;">
-          <tr><td style="padding: 4px 0; font-weight: 600;">Student:</td><td>${escapeHtml(user.fullName)} (${escapeHtml(user.email || user.phone || user.id)})</td></tr>
+          <tr><td style="padding: 4px 0; font-weight: 600;">Student:</td><td>${escapeHtml(safeStudentName)} (${escapeHtml(user.email || user.phone || user.id)})</td></tr>
           <tr><td style="padding: 4px 0; font-weight: 600;">Academic Stream:</td><td>${escapeHtml(academicSummary)}</td></tr>
           <tr><td style="padding: 4px 0; font-weight: 600;">Route:</td><td>${escapeHtml(pagePath || "/app")}</td></tr>
           <tr><td style="padding: 4px 0; font-weight: 600;">Timestamp:</td><td>${escapeHtml(new Date().toISOString())}</td></tr>
@@ -233,6 +297,21 @@ export async function submitStudentFeedback(input: {
         error: result.error || "Unable to send feedback right now.",
         fallbackMailto,
       };
+    }
+
+    // Stamp signed 60-second HttpOnly cooldown cookie after successful delivery
+    try {
+      const nextToken = await createSignedCooldownToken(
+        user.id,
+        FEEDBACK_COOLDOWN_SECONDS
+      );
+      applyFeedbackCooldownCookie(
+        cookieStore,
+        nextToken,
+        FEEDBACK_COOLDOWN_SECONDS
+      );
+    } catch {
+      // Never fail feedback confirmation if cooldown cookie couldn't be written
     }
 
     return { success: true };

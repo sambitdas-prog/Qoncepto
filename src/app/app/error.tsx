@@ -26,8 +26,8 @@ export default function StudentAppError({
       </h2>
 
       <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-        {error.message ||
-          "There was a problem communicating with the academic database. Please try again."}
+        Something went wrong while loading your academic workspace. Please try
+        again or return to your dashboard.
       </p>
 
       <div className="mt-6 flex items-center justify-center gap-3">

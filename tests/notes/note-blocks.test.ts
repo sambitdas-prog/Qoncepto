@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { TopicBlock } from "@/components/notes/NoteBlockRenderer";
 import {
   createDrmStreamTicket,
   verifyAndConsumeDrmTicket,
 } from "@/lib/notes/drm-ticket";
 import {
-  buildCanonicalR2NotePath,
+  buildCanonicalR2UnitNotePath,
   buildCanonicalR2VideoPath,
   toStorageSlug,
+  validateTopicVideoStoragePath,
 } from "@/lib/notes/r2-storage";
 import {
   isHlsManifestPath,
@@ -17,42 +17,7 @@ import {
   signMediaGatekeeperUrl,
 } from "@/lib/notes/hls-manifest";
 
-describe("Note Block Data Structure Contracts", () => {
-  it("validates formula block structure", () => {
-    const formulaBlock: TopicBlock = {
-      id: "block-1",
-      topic_id: "topic-1",
-      block_key: "f-1",
-      block_type: "formula",
-      content: {
-        title: "Schrödinger Equation",
-        formula: "iħ ∂ψ/∂t = Ĥψ",
-        description: "Time-dependent quantum state evolution",
-      },
-      sort_order: 1,
-    };
-
-    expect(formulaBlock.block_type).toBe("formula");
-    expect(formulaBlock.content.formula).toBeDefined();
-    expect(formulaBlock.content.title).toBe("Schrödinger Equation");
-  });
-
-  it("validates list block structure", () => {
-    const listBlock: TopicBlock = {
-      id: "block-2",
-      topic_id: "topic-1",
-      block_key: "list-1",
-      block_type: "bullet_list",
-      content: {
-        title: "Key Characteristics",
-        items: ["Conservation of Energy", "Time Invariance", "Linearity"],
-      },
-      sort_order: 2,
-    };
-
-    expect(listBlock.block_type).toBe("bullet_list");
-    expect(listBlock.content.items?.length).toBe(3);
-  });
+describe("Notes & R2 Storage Contracts", () => {
 
   it("validates SidebarUnit outline topic mapping", () => {
     const unit = {
@@ -131,21 +96,19 @@ describe("Note Block Data Structure Contracts", () => {
     expect(secondUse.valid).toBe(false);
   });
 
-  it("constructs canonical 4-level Cloudflare R2 note and video paths using university and subject code", () => {
+  it("constructs canonical Cloudflare R2 unit PDF and video paths using university and subject code", () => {
     expect(toStorageSlug("BS-PH101")).toBe("bs_ph101");
     expect(toStorageSlug("PCC-CS301")).toBe("pcc_cs301");
     expect(toStorageSlug("Moseley's Law")).toBe("moseleys_law");
 
-    const notePath = buildCanonicalR2NotePath({
+    const unitNotePath = buildCanonicalR2UnitNotePath({
       universityShortName: "MAKAUT",
       subjectCode: "BS-PH101",
       unitNumber: 1,
       unitTitle: "Simple Harmonic Motion",
-      topicNumber: "1.1",
-      topicTitle: "Introduction",
     });
-    expect(notePath).toBe(
-      "makaut/bs_ph101/unit_1_simple_harmonic_motion/topic_1_1_introduction.pdf"
+    expect(unitNotePath).toBe(
+      "makaut/bs_ph101/unit_1_simple_harmonic_motion/unit_1_notes.pdf"
     );
 
     const videoPath = buildCanonicalR2VideoPath({
@@ -161,36 +124,130 @@ describe("Note Block Data Structure Contracts", () => {
     );
   });
 
-  it("validates HLS manifest rewriting, safe segment names, and Gatekeeper HMAC URL signing", () => {
-    expect(isHlsManifestPath("lectures/lec-01/playlist.m3u8")).toBe(true);
+  it("validates HLS manifest rewriting (including ABR child playlists), safe segment names, and Gatekeeper HMAC URL signing", () => {
+    expect(isHlsManifestPath("lectures/lec-01/master.m3u8")).toBe(true);
     expect(isHlsManifestPath("lectures/lec-01/lecture.mp4")).toBe(false);
 
     expect(isSafeHlsSegmentName("segment_001.ts")).toBe(true);
+    expect(isSafeHlsSegmentName("720p.m3u8")).toBe(true);
     expect(isSafeHlsSegmentName("../secret.ts")).toBe(false);
     expect(isSafeHlsSegmentName("evil.exe")).toBe(false);
 
     expect(
-      resolveHlsSegmentPath("lectures/lec-01/playlist.m3u8", "segment_005.ts")
-    ).toBe("lectures/lec-01/segment_005.ts");
+      resolveHlsSegmentPath("lectures/lec-01/v1/master.m3u8", "720p.m3u8")
+    ).toBe("lectures/lec-01/v1/720p.m3u8");
 
-    const rewritten = rewriteHlsManifestSegments(
-      "#EXTM3U\n#EXTINF:6.000,\nsegment_000.ts\n#EXT-X-ENDLIST",
+    const rewrittenMaster = rewriteHlsManifestSegments(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2600000,RESOLUTION=1280x720\n720p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1100000,RESOLUTION=854x480\n480p.m3u8",
       "topic-1",
       "ticket.abc"
     );
-    expect(rewritten).toContain(
-      "/api/notes/video/topic-1?intent=video&ticket=ticket.abc&segment=segment_000.ts"
+    expect(rewrittenMaster).toContain(
+      "/api/notes/video/topic-1?intent=video&ticket=ticket.abc&segment=720p.m3u8"
+    );
+    expect(rewrittenMaster).toContain(
+      "/api/notes/video/topic-1?intent=video&ticket=ticket.abc&segment=480p.m3u8"
+    );
+
+    const rewrittenMedia = rewriteHlsManifestSegments(
+      "#EXTM3U\n#EXTINF:6.000,\n720p_00001.ts\n#EXT-X-ENDLIST",
+      "topic-1",
+      "ticket.abc"
+    );
+    expect(rewrittenMedia).toContain(
+      "/api/notes/video/topic-1?intent=video&ticket=ticket.abc&segment=720p_00001.ts"
     );
 
     const signed = signMediaGatekeeperUrl({
       baseUrl: "https://media.qoncepto.in/",
       storagePath: "/lectures/lec-01/playlist.m3u8",
       ttlSeconds: 120,
-      secret: "test-secret",
+      secret: "test-secret-0123456789abcdef0123456789",
     });
     expect(signed).toMatch(
       /^https:\/\/media\.qoncepto\.in\/lectures\/lec-01\/playlist\.m3u8\?token=[a-f0-9]{64}&exp=\d+$/
     );
+  });
+
+  it("enforces strict subject-code and chapter unit isolation for video storage paths", () => {
+    // 1. Canonical university/subject_code/unit_N/... paths for the owning subject succeed
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "makaut/bs_ph101/unit_9_quantum_physics/lecture_9_1_introduction/v1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      })
+    ).toEqual({
+      valid: true,
+      normalizedPath:
+        "makaut/bs_ph101/unit_9_quantum_physics/lecture_9_1_introduction/v1/master.m3u8",
+    });
+
+    // 2. Hyphenated / uppercase / root subject-code folders for the SAME subject succeed
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "makaut/BS-PH101/unit_9_quantum_physics/lecture_9_1.mp4",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      }).valid
+    ).toBe(true);
+
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "bs_ph101/unit_9_quantum_physics/lecture_9_1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      }).valid
+    ).toBe(true);
+
+    // 3. Cross-subject video path MUST be rejected (e.g., Math/Chem/Sem-2 Physics path on BS-PH101)
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "makaut/bs_m101/unit_9_quantum_physics/lecture_9_1/v1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "makaut/bs_ph201/unit_9_quantum_physics/lecture_9_1/v1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      }).valid
+    ).toBe(false);
+
+    // 4. Cross-chapter video path within the same subject MUST be rejected
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath:
+          "makaut/bs_ph101/unit_2_free_and_damped_vibrations/lecture_2_1/v1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 9,
+      }).valid
+    ).toBe(false);
+
+    // 5. Path traversal and external URLs MUST be rejected
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath: "makaut/bs_ph101/../bs_m101/unit_1/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 1,
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath: "https://evil.example/makaut/bs_ph101/master.m3u8",
+        subjectCode: "BS-PH101",
+        unitNumber: 1,
+      }).valid
+    ).toBe(false);
   });
 });
 

@@ -10,6 +10,7 @@ function hmacSha256(key: string | Buffer, data: string): Buffer {
 }
 
 /**
+ * KEEP IN SYNC with `qoncepto-studio/src/lib/r2/paths.ts`.
  * Converts any string or number into a clean, lowercase, underscore-separated slug
  * safe for Cloudflare R2 object keys (e.g., "BS-PH101" -> "bs_ph101",
  * "Simple Harmonic Motion" -> "simple_harmonic_motion", "1.1" -> "1_1").
@@ -38,21 +39,22 @@ export interface CanonicalR2PathParams {
 }
 
 /**
- * Builds the canonical 4-level Cloudflare R2 path for a topic note PDF:
- * `<university>/<subject_code>/unit_<N>_<unit_name>/topic_<X_Y>_<topic_name>.pdf`
- * Example: `makaut/bs_ph101/unit_1_simple_harmonic_motion/topic_1_1_introduction.pdf`
+ * Builds the canonical 4-level Cloudflare R2 path for a single combined Unit/Chapter PDF:
+ * `<university>/<subject_code>/unit_<N>_<unit_name>/unit_<N>_notes.pdf`
+ * Example: `makaut/bs_ph101/unit_1_simple_harmonic_motion/unit_1_notes.pdf`
  */
-export function buildCanonicalR2NotePath(params: CanonicalR2PathParams): string {
+export function buildCanonicalR2UnitNotePath(params: {
+  universityShortName?: string | null;
+  subjectCode: string | null | undefined;
+  unitNumber: number | string | null | undefined;
+  unitTitle: string | null | undefined;
+}): string {
   const uniSlug = toStorageSlug(params.universityShortName, "makaut");
   const subjectSlug = toStorageSlug(params.subjectCode, "subject");
   const unitNum = toStorageSlug(params.unitNumber, "1");
   const unitTitleSlug = toStorageSlug(params.unitTitle, "module");
   const unitFolder = `unit_${unitNum}_${unitTitleSlug}`;
-  const topicNumSlug = toStorageSlug(params.topicNumber, "1_1");
-  const topicTitleSlug = toStorageSlug(params.topicTitle, "notes");
-  const topicFile = `topic_${topicNumSlug}_${topicTitleSlug}.pdf`;
-
-  return `${uniSlug}/${subjectSlug}/${unitFolder}/${topicFile}`;
+  return `${uniSlug}/${subjectSlug}/${unitFolder}/unit_${unitNum}_notes.pdf`;
 }
 
 /**
@@ -73,6 +75,110 @@ export function buildCanonicalR2VideoPath(
   const videoFile = `lecture_${topicNumSlug}_${topicTitleSlug}.mp4`;
 
   return `${uniSlug}/${subjectSlug}/${unitFolder}/${videoFile}`;
+}
+
+const SAFE_R2_STORAGE_PATH_REGEX = /^[a-zA-Z0-9/._-]+$/;
+
+export interface VideoPathScopeParams {
+  storagePath: string | null | undefined;
+  subjectCode: string | null | undefined;
+  unitNumber?: number | null;
+}
+
+export interface VideoPathValidationResult {
+  valid: boolean;
+  normalizedPath?: string;
+  reason?: string;
+}
+
+/**
+ * Verifies that a topic's stored R2 video path strictly belongs to the owning
+ * subject's `subject_code` directory (and chapter `unit_<N>` folder when present).
+ *
+ * Subjects are grouped by semester on the student side, while backend R2 storage
+ * keys are organized by subject code (e.g. `makaut/bs_ph101/unit_9_.../master.m3u8`).
+ * This guard guarantees a topic in one subject can never open or stream a video
+ * path belonging to another subject or chapter.
+ */
+export function validateTopicVideoStoragePath(
+  params: VideoPathScopeParams
+): VideoPathValidationResult {
+  const rawPath = params.storagePath?.trim();
+  if (!rawPath) {
+    return { valid: false, reason: "Video storage path is missing." };
+  }
+
+  const cleanPath = rawPath.replace(/^\/+/, "");
+  if (
+    !cleanPath ||
+    cleanPath.includes("..") ||
+    cleanPath.includes("\\") ||
+    cleanPath.includes("%") ||
+    cleanPath.includes("://") ||
+    !SAFE_R2_STORAGE_PATH_REGEX.test(cleanPath)
+  ) {
+    return { valid: false, reason: "Invalid or unsafe video storage path." };
+  }
+
+  const segments = cleanPath.split("/").filter(Boolean);
+  if (segments.length < 2) {
+    return {
+      valid: false,
+      reason: "Video storage path must be scoped inside a subject directory.",
+    };
+  }
+
+  const expectedSubjectSlug = toStorageSlug(params.subjectCode, "");
+  if (!expectedSubjectSlug) {
+    return { valid: false, reason: "Subject code is missing." };
+  }
+  const expectedCompactCode = expectedSubjectSlug.replace(/_/g, "");
+
+  // Subject code lives in the top directory slots:
+  // `<subject_code>/...`, `<university>/<subject_code>/...`, or `<prefix>/<university>/<subject_code>/...`
+  const dirSegments = segments.slice(0, -1);
+  const subjectSlotIdx = dirSegments.slice(0, 3).findIndex((seg) => {
+    const segSlug = toStorageSlug(seg, "");
+    if (!segSlug) return false;
+    if (segSlug === expectedSubjectSlug) return true;
+    const segCompact = segSlug.replace(/_/g, "");
+    return expectedCompactCode.length >= 4 && segCompact === expectedCompactCode;
+  });
+
+  if (subjectSlotIdx === -1) {
+    return {
+      valid: false,
+      reason:
+        "Access denied: Video storage path does not belong to this subject's video folder.",
+    };
+  }
+
+  // If a `unit_<N>` / `chapter_<N>` folder segment is present after the subject code,
+  // verify it matches the requested chapter unit number.
+  if (
+    typeof params.unitNumber === "number" &&
+    Number.isInteger(params.unitNumber) &&
+    params.unitNumber > 0
+  ) {
+    const postSubjectDirs = dirSegments.slice(subjectSlotIdx + 1);
+    for (const seg of postSubjectDirs) {
+      const segSlug = toStorageSlug(seg, "");
+      const unitMatch = segSlug.match(/^(?:unit|chapter)_?(\d+)(?:_|$)/);
+      if (unitMatch) {
+        const pathUnitNumber = Number.parseInt(unitMatch[1], 10);
+        if (pathUnitNumber !== params.unitNumber) {
+          return {
+            valid: false,
+            reason:
+              "Access denied: Video storage path belongs to a different chapter unit.",
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  return { valid: true, normalizedPath: cleanPath };
 }
 
 export interface PrivateStudyStreamResult {

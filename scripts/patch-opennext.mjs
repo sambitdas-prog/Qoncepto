@@ -48,3 +48,17 @@ if (fs.existsSync(turbopackPatchFile)) {
   fs.writeFileSync(turbopackPatchFile, content, "utf8");
   console.log("✓ Applied Windows path fix to @opennextjs/cloudflare turbopack patcher");
 }
+
+// Keep self-hosted PDF.js worker synced in public/pdfjs for zero-CDN, CSP-safe mobile & web rendering
+const pdfWorkerSrc = path.resolve(
+  process.cwd(),
+  "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"
+);
+const pdfWorkerDestDir = path.resolve(process.cwd(), "public/pdfjs");
+const pdfWorkerDest = path.resolve(pdfWorkerDestDir, "pdf.worker.min.mjs");
+
+if (fs.existsSync(pdfWorkerSrc)) {
+  fs.mkdirSync(pdfWorkerDestDir, { recursive: true });
+  fs.copyFileSync(pdfWorkerSrc, pdfWorkerDest);
+  console.log("✓ Synced PDF.js worker to public/pdfjs/pdf.worker.min.mjs");
+}

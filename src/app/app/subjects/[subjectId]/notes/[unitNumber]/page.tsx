@@ -5,10 +5,10 @@ import {
   getAuthenticatedUser,
 } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
-import { WorkspaceHeader } from "@/components/notes/WorkspaceHeader";
+import { getAuthorizedTopicsForUnit } from "@/lib/dal/content-access";
+import { isValidUuidLike } from "@/lib/security/crypto-edge";
 import { NotesWorkspaceClient } from "@/components/notes/NotesWorkspaceClient";
 import type { NoteUnit, Topic } from "@/components/notes/UnitSection";
-import { PageTransition } from "@/components/ui/ViewTransitions";
 
 type PageProps = {
   params: Promise<{
@@ -42,6 +42,10 @@ export default async function ChapterNotesReaderPage({
     redirect("/onboarding");
   }
 
+  if (!isValidUuidLike(subjectId)) {
+    notFound();
+  }
+
   if (!/^\d+$/.test(unitNumber)) {
     notFound();
   }
@@ -50,7 +54,7 @@ export default async function ChapterNotesReaderPage({
     notFound();
   }
 
-  const { university, college, course, department, semester } = context;
+  const { university, course, department, semester } = context;
 
   // Parallelize subject lookup, curriculum access authorization, and units metadata
   const [subjectRes, accessRes, unitsRes] = await Promise.all([
@@ -73,11 +77,12 @@ export default async function ChapterNotesReaderPage({
       .maybeSingle(),
     supabase
       .from("subject_note_units")
-      .select("id, unit_number, title, syllabus_text, important_topics")
+      .select("*")
       .eq("subject_id", subjectId)
       .eq("is_active", true)
       .order("sort_order", { ascending: true })
-      .order("unit_number", { ascending: true }),
+      .order("unit_number", { ascending: true })
+      .returns<Record<string, unknown>[]>(),
   ]);
 
   if (subjectRes.error) throw new Error(subjectRes.error.message);
@@ -88,7 +93,17 @@ export default async function ChapterNotesReaderPage({
   if (!accessRes.data) notFound();
 
   if (unitsRes.error) throw new Error(unitsRes.error.message);
-  const allUnits = (unitsRes.data ?? []) as NoteUnit[];
+  // Sanitize unit DTO so raw `pdf_storage_path` is never leaked to client RSC props
+  const allUnits: NoteUnit[] = (unitsRes.data ?? []).map((row) => ({
+    id: String(row.id),
+    unit_number: Number(row.unit_number ?? 1),
+    title: String(row.title ?? ""),
+    syllabus_text:
+      typeof row.syllabus_text === "string" ? row.syllabus_text : null,
+    important_topics: Array.isArray(row.important_topics)
+      ? (row.important_topics as string[])
+      : null,
+  }));
 
   const unitIndex = allUnits.findIndex(
     (u) => u.unit_number === parsedUnitNumber
@@ -98,62 +113,28 @@ export default async function ChapterNotesReaderPage({
   }
 
   const activeUnit = allUnits[unitIndex];
-  const nextUnitRow =
-    unitIndex + 1 < allUnits.length ? allUnits[unitIndex + 1] : null;
-  const nextUnit = nextUnitRow
-    ? { unitNumber: nextUnitRow.unit_number, title: nextUnitRow.title }
-    : null;
 
-  // Fetch topics ONLY for this selected chapter (PDFs are streamed securely on-demand via /api/notes/pdf/[topicId])
-  const { data: topicRows, error: topicsError } = await supabase
-    .from("subject_note_topics")
-    .select("*")
-    .eq("note_unit_id", activeUnit.id)
-    .eq("is_active", true)
-    .order("sort_order", { ascending: true });
-
-  if (topicsError) throw new Error(topicsError.message);
-  const topics = (topicRows ?? []) as Topic[];
+  // Fetch sanitized topic metadata via the Zero-Trust server DAL (strips R2 paths & validates subject-code video scope)
+  const topics = await getAuthorizedTopicsForUnit(activeUnit.id, {
+    subjectCode: subject.code,
+    unitNumber: activeUnit.unit_number,
+  });
 
   const topicsByUnitRecord: Record<string, Topic[]> = {
     [activeUnit.id]: topics,
   };
 
   return (
-    <PageTransition>
-      <main className="min-h-screen bg-[#faf8ff] text-slate-900 antialiased selection:bg-indigo-500 selection:text-white">
-      <WorkspaceHeader
-        subjectId={subject.id}
-        subjectName={subject.name}
-        subjectCode={subject.code}
-        universityName={university.short_name || university.name}
-        collegeName={college.name}
-        courseName={course.name}
-        departmentCode={department.short_name || department.name}
-        semesterNumber={semester.semester_number}
-        studentName={user.fullName}
-        backHref={`/app/subjects/${subject.id}/notes`}
-        backLabel="Chapters"
-        backTitle="Back to All Chapters"
-      />
-
-      <div className="mx-auto max-w-[1560px] px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
-        <NotesWorkspaceClient
-          key={activeUnit.id}
-          subjectId={subject.id}
-          subjectName={subject.name}
-          semesterNumber={semester.semester_number}
-          studentId={user.id}
-          studentName={user.fullName}
-          studentEmail={user.email}
-          units={[activeUnit]}
-          totalUnitsCount={allUnits.length}
-          initialTopicId={resolvedSearchParams.topic ?? null}
-          nextUnit={nextUnit}
-          topicsByUnit={topicsByUnitRecord}
-        />
-      </div>
-      </main>
-    </PageTransition>
+    <NotesWorkspaceClient
+      key={activeUnit.id}
+      subjectId={subject.id}
+      subjectName={subject.name}
+      semesterNumber={semester.semester_number}
+      studentName={user.fullName}
+      studentEmail={user.email}
+      units={[activeUnit]}
+      initialTopicId={resolvedSearchParams.topic ?? null}
+      topicsByUnit={topicsByUnitRecord}
+    />
   );
 }

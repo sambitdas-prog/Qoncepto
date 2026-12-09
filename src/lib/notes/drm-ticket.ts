@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-export type DrmMediaIntent = "view" | "download" | "video";
+export type DrmMediaIntent = "view" | "unit_view" | "video";
 
 export interface DrmTicketPayload {
   userId: string;
@@ -13,14 +13,40 @@ export interface DrmTicketPayload {
 
 const CONSUMED_NONCES = new Map<string, number>();
 const MAX_NONCE_CACHE = 10000;
+const MIN_SECRET_LENGTH = 32;
 
-function getDrmSigningSecret(): string {
-  return (
-    process.env.DRM_SIGNING_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    "qoncepto-drm-default-signing-secret-2026"
-  );
+const globalForDrm = globalThis as unknown as {
+  __QONCEPTO_DEV_DRM_SECRET__?: string;
+};
+
+/**
+ * Resolves the dedicated server-side DRM HMAC-SHA256 signing secret.
+ *
+ * Security invariants:
+ * - NEVER falls back to `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
+ *   or any hardcoded string literal.
+ * - In production (`NODE_ENV === "production"`), requires `DRM_SIGNING_SECRET` (>= 32 chars)
+ *   and fails closed by throwing if absent or weak.
+ * - In local dev/test, generates a process-random ephemeral 32-byte hex secret once.
+ */
+export function getDrmSigningSecret(): string {
+  const configured = process.env.DRM_SIGNING_SECRET?.trim();
+  if (configured && configured.length >= MIN_SECRET_LENGTH) {
+    return configured;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "DRM_SIGNING_SECRET is missing or shorter than 32 characters. Refusing to sign or verify DRM tickets."
+    );
+  }
+
+  if (!globalForDrm.__QONCEPTO_DEV_DRM_SECRET__) {
+    globalForDrm.__QONCEPTO_DEV_DRM_SECRET__ = crypto
+      .randomBytes(32)
+      .toString("hex");
+  }
+  return globalForDrm.__QONCEPTO_DEV_DRM_SECRET__;
 }
 
 function pruneExpiredNonces(nowMs: number) {
@@ -33,9 +59,9 @@ function pruneExpiredNonces(nowMs: number) {
 }
 
 /**
- * Generates a short-lived, single-use, device-bound HMAC-SHA256 ticket for viewing or downloading
- * a topic's PDF or streaming a topic's video.
- * Sharing this URL with any other user, browser, or tab will fail verification.
+ * Generates a short-lived, device-bound HMAC-SHA256 ticket for viewing
+ * a topic's PDF inside the secured reader or streaming a topic's video.
+ * Sharing this URL with any other user, browser, or device will fail verification.
  */
 export function createDrmStreamTicket(params: {
   userId: string;
@@ -44,10 +70,15 @@ export function createDrmStreamTicket(params: {
   intent: DrmMediaIntent;
   ttlSeconds?: number;
 }): string {
+  if (!params.deviceToken || params.deviceToken.trim().length < 16) {
+    throw new Error("A verified device session binding hash is required.");
+  }
+
+  const secret = getDrmSigningSecret();
   const ttl = params.ttlSeconds ?? 60;
   const payload: DrmTicketPayload = {
     userId: params.userId,
-    deviceToken: params.deviceToken || "session-bound",
+    deviceToken: params.deviceToken.trim(),
     topicId: params.topicId,
     intent: params.intent,
     exp: Math.floor(Date.now() / 1000) + ttl,
@@ -58,7 +89,7 @@ export function createDrmStreamTicket(params: {
     "base64url"
   );
   const signature = crypto
-    .createHmac("sha256", getDrmSigningSecret())
+    .createHmac("sha256", secret)
     .update(payloadBase64)
     .digest("base64url");
 
@@ -67,7 +98,7 @@ export function createDrmStreamTicket(params: {
 
 /**
  * Verifies a DRM ticket's cryptographic signature, expiration, userId, deviceToken, topicId,
- * and intent, and burns its one-time nonce so the URL can never be reused or shared.
+ * and intent, and burns its one-time nonce when `consumeNonce` is true.
  */
 export function verifyAndConsumeDrmTicket(params: {
   ticket: string | null | undefined;
@@ -93,6 +124,13 @@ export function verifyAndConsumeDrmTicket(params: {
     };
   }
 
+  if (!expectedDeviceToken || expectedDeviceToken.trim().length < 16) {
+    return {
+      valid: false,
+      reason: "Missing verified device binding for this session.",
+    };
+  }
+
   const parts = ticket.split(".");
   if (parts.length !== 2) {
     return { valid: false, reason: "Malformed security ticket." };
@@ -103,8 +141,18 @@ export function verifyAndConsumeDrmTicket(params: {
     return { valid: false, reason: "Invalid security ticket." };
   }
 
+  let secret: string;
+  try {
+    secret = getDrmSigningSecret();
+  } catch {
+    return {
+      valid: false,
+      reason: "DRM signing configuration is unavailable.",
+    };
+  }
+
   const expectedSig = crypto
-    .createHmac("sha256", getDrmSigningSecret())
+    .createHmac("sha256", secret)
     .update(payloadBase64)
     .digest("base64url");
 
@@ -145,8 +193,7 @@ export function verifyAndConsumeDrmTicket(params: {
     };
   }
 
-  const normalizedExpectedDevice = expectedDeviceToken || "session-bound";
-  if (payload.deviceToken !== normalizedExpectedDevice) {
+  if (payload.deviceToken !== expectedDeviceToken.trim()) {
     return {
       valid: false,
       reason:
@@ -185,4 +232,38 @@ export function verifyAndConsumeDrmTicket(params: {
   }
 
   return { valid: true };
+}
+
+/**
+ * Derives a unique, one-time 256-bit AES key (64 hex chars) bound to a specific
+ * DRM ticket without ever exposing `DRM_SIGNING_SECRET`.
+ */
+export function deriveTicketAesKeyHex(ticket: string): string {
+  const secret = getDrmSigningSecret();
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`unit-pdf-aes:${ticket}`, "utf8")
+    .digest("hex");
+}
+
+/**
+ * Encrypts raw PDF bytes using AES-256-GCM for wire transport.
+ * Wire layout: `[12-byte random IV][ciphertext][16-byte GCM auth tag]`,
+ * directly compatible with browser Web Crypto `crypto.subtle.decrypt("AES-GCM")`.
+ */
+export function encryptPdfPayload(
+  rawBytes: Uint8Array,
+  keyHex: string
+): Buffer {
+  const key = Buffer.from(keyHex, "hex");
+  if (key.byteLength !== 32) {
+    throw new Error("AES-256-GCM key must be exactly 32 bytes (64 hex chars).");
+  }
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(rawBytes), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return Buffer.concat([iv, encrypted, authTag]);
 }

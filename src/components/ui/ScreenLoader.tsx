@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type LoaderVariant = "dashboard" | "subject" | "notes" | "onboarding" | "default";
+export type LoaderVariant = "dashboard" | "subject" | "notes" | "videos" | "onboarding" | "default";
 
 interface VariantConfig {
   svgPath: string;
@@ -42,6 +42,17 @@ const CONFIGS: Record<LoaderVariant, VariantConfig> = {
       "Loading step-by-step proofs...",
       "Formatting key summaries...",
       "Opening study reader...",
+    ],
+    containerSize: "w-[320px] sm:w-[410px] md:w-[450px] aspect-[102/60]",
+  },
+  videos: {
+    svgPath: "/loaders/notes.svg",
+    alt: "Loading video lectures",
+    messages: [
+      "Preparing video lectures...",
+      "Verifying subject lecture track...",
+      "Connecting protected stream...",
+      "Opening lecture theater...",
     ],
     containerSize: "w-[320px] sm:w-[410px] md:w-[450px] aspect-[102/60]",
   },

@@ -1,5 +1,6 @@
 "use server";
 
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import {
   createServerSupabaseClient,
   getAuthenticatedUser,
@@ -233,9 +234,13 @@ export async function completeOnboarding(
     );
   }
 
+  // Use privileged admin client for `profiles` & `student_profiles` writes because direct
+  // client PostgREST writes to these tables are revoked under zero-trust RLS.
+  const writeClient = createAdminSupabaseClient() ?? supabase;
+
   // 1. Ensure base user profile exists first.
   // Foreign key constraint `student_profiles_user_id_fkey` requires a parent row in `profiles(user_id)`.
-  const { error: baseProfileError } = await supabase
+  const { error: baseProfileError } = await writeClient
     .from("profiles")
     .upsert(
       {
@@ -255,7 +260,7 @@ export async function completeOnboarding(
   }
 
   // 2. Upsert student academic profile
-  const { error: studentProfileError } = await supabase
+  const { error: studentProfileError } = await writeClient
     .from("student_profiles")
     .upsert(
       {
@@ -279,7 +284,7 @@ export async function completeOnboarding(
   }
 
   // 3. Mark onboarding as completed only after student academic record is verified
-  const { error: profileError } = await supabase
+  const { error: profileError } = await writeClient
     .from("profiles")
     .upsert(
       {

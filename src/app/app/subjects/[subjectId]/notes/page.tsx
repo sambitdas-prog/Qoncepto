@@ -7,6 +7,8 @@ import {
   getAuthenticatedUser,
 } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
+import { getTopicCountsByUnitIds } from "@/lib/dal/content-access";
+import { isValidUuidLike } from "@/lib/security/crypto-edge";
 import { WorkspaceHeader } from "@/components/notes/WorkspaceHeader";
 import {
   ChaptersGridClient,
@@ -34,6 +36,9 @@ export default async function NotesChaptersPage({ params }: PageProps) {
   }
 
   const { subjectId } = await params;
+  if (!isValidUuidLike(subjectId)) {
+    notFound();
+  }
   const [supabase, context] = await Promise.all([
     createServerSupabaseClient(),
     getStudentAcademicContext(user.id),
@@ -83,23 +88,11 @@ export default async function NotesChaptersPage({ params }: PageProps) {
   if (unitsRes.error) throw new Error(unitsRes.error.message);
   const units = (unitsRes.data ?? []) as UnitSummaryRow[];
 
-  // Lightweight topic count lookup per chapter (avoids loading heavy block JSON here)
-  const topicCountsByUnit: Record<string, number> = {};
-  if (units.length > 0) {
-    const unitIds = units.map((unit) => unit.id);
-    const { data: topicRows, error: topicsError } = await supabase
-      .from("subject_note_topics")
-      .select("id, note_unit_id")
-      .in("note_unit_id", unitIds)
-      .eq("is_active", true);
-
-    if (topicsError) throw new Error(topicsError.message);
-
-    for (const row of topicRows ?? []) {
-      topicCountsByUnit[row.note_unit_id] =
-        (topicCountsByUnit[row.note_unit_id] ?? 0) + 1;
-    }
-  }
+  // Lightweight topic count lookup per chapter via Zero-Trust server DAL
+  const topicCountsByUnit =
+    units.length > 0
+      ? await getTopicCountsByUnitIds(units.map((unit) => unit.id))
+      : {};
 
   const chapters: ChapterGridItem[] = units.map((unit) => ({
     id: unit.id,

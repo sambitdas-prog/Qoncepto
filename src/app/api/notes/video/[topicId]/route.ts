@@ -1,8 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  createServerSupabaseClient,
-  getAuthenticatedUser,
-} from "@/lib/supabase/server";
+import { authorizeStudentTopicAccess } from "@/lib/dal/content-access";
 import { verifyAndConsumeDrmTicket } from "@/lib/notes/drm-ticket";
 import {
   isHlsManifestPath,
@@ -11,11 +8,13 @@ import {
   resolveHlsSegmentPath,
   rewriteHlsManifestSegments,
 } from "@/lib/notes/hls-manifest";
-import { syncTopicVideoDuration } from "@/lib/notes/video-duration";
 import {
   buildCanonicalR2VideoPath,
   fetchPrivateStudyStream,
+  validateTopicVideoStoragePath,
 } from "@/lib/notes/r2-storage";
+import { syncTopicVideoDuration } from "@/lib/notes/video-duration";
+import { runBackgroundTask } from "@/lib/security/runtime-bg";
 
 /**
  * Strictly non-shareable and non-downloadable Video Lecture Stream Gatekeeper.
@@ -49,41 +48,23 @@ export async function GET(
     );
   }
 
-  // 2. Require authenticated student JWT session
-  const user = await getAuthenticatedUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // 2. Zero-Trust authorization: verified student, single-device lock, curriculum membership
+  const auth = await authorizeStudentTopicAccess({
+    topicId,
+    intent: "video",
+  });
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  // 3. Enforce Single-Device Session Lock
-  const browserDeviceToken =
-    request.cookies.get("qoncepto_device_token")?.value || "";
-  const activeDeviceToken =
-    typeof user.rawUser.user_metadata?.active_device_token === "string"
-      ? user.rawUser.user_metadata.active_device_token
-      : "";
-
-  if (
-    activeDeviceToken &&
-    (!browserDeviceToken || activeDeviceToken !== browserDeviceToken)
-  ) {
-    return NextResponse.json(
-      { error: "Session replaced on another device." },
-      { status: 403 }
-    );
-  }
-
-  const effectiveDeviceToken =
-    browserDeviceToken || activeDeviceToken || "session-bound";
-
-  // 4. Verify device-bound HMAC ticket
+  // 3. Verify device-bound HMAC ticket (tied to tamper-proof `deviceBindingHash`)
   const verification = verifyAndConsumeDrmTicket({
     ticket,
-    expectedUserId: user.id,
-    expectedDeviceToken: effectiveDeviceToken,
-    expectedTopicId: topicId,
+    expectedUserId: auth.user.id,
+    expectedDeviceToken: auth.user.deviceBindingHash,
+    expectedTopicId: auth.topic.id,
     expectedIntent: "video",
-    consumeNonce: false, // Allow byte-range requests during active 120s window on the same device
+    consumeNonce: false, // Allow range/segment requests during active VOD session on the same device
   });
 
   if (!verification.valid) {
@@ -93,72 +74,39 @@ export async function GET(
     );
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { data: topicRow } = await supabase
-    .from("subject_note_topics")
-    .select("*")
-    .eq("id", topicId)
-    .eq("is_active", true)
-    .maybeSingle();
+  const rawVideoPath =
+    auth.topic.video_storage_path ||
+    buildCanonicalR2VideoPath({
+      universityShortName: auth.universityShortName,
+      subjectCode: auth.subject.code || "subject",
+      unitNumber: auth.unit.unit_number ?? 1,
+      unitTitle: auth.unit.title || "module",
+      topicNumber: auth.topic.topic_number || "1.1",
+      topicTitle: auth.topic.title || "lecture",
+    });
 
-  if (!topicRow) {
+  // Final defense-in-depth gate: guarantee the resolved R2 key strictly lives inside
+  // this subject's own `subject_code` directory (and chapter unit folder when present).
+  const pathCheck = validateTopicVideoStoragePath({
+    storagePath: rawVideoPath,
+    subjectCode: auth.subject.code,
+    unitNumber: auth.unit.unit_number,
+  });
+  if (!pathCheck.valid || !pathCheck.normalizedPath) {
     return NextResponse.json(
-      { error: "Requested topic was not found." },
-      { status: 404 }
+      {
+        error:
+          pathCheck.reason ||
+          "Access denied: Video storage path does not belong to this subject.",
+      },
+      { status: 403 }
     );
   }
+  const videoPath = pathCheck.normalizedPath;
 
-  let videoPath = topicRow.video_storage_path as string | null;
+  const videoBucket = auth.topic.video_storage_bucket || "videos-bucket";
 
-  if (!videoPath) {
-    const { data: unitRow } = await supabase
-      .from("subject_note_units")
-      .select("id, subject_id, unit_number, title")
-      .eq("id", topicRow.note_unit_id)
-      .maybeSingle();
-
-    const subjectId =
-      (topicRow.subject_id as string | null) || unitRow?.subject_id;
-
-    const { data: subjectRow } = subjectId
-      ? await supabase
-          .from("subjects")
-          .select("id, code")
-          .eq("id", subjectId)
-          .maybeSingle()
-      : { data: null };
-
-    const { data: currRow } = subjectId
-      ? await supabase
-          .from("curriculum_subjects")
-          .select("university_id")
-          .eq("subject_id", subjectId)
-          .limit(1)
-          .maybeSingle()
-      : { data: null };
-
-    const { data: uniRow } = currRow?.university_id
-      ? await supabase
-          .from("universities")
-          .select("short_name, name")
-          .eq("id", currRow.university_id)
-          .maybeSingle()
-      : { data: null };
-
-    videoPath = buildCanonicalR2VideoPath({
-      universityShortName: uniRow?.short_name || uniRow?.name || "makaut",
-      subjectCode: subjectRow?.code || "subject",
-      unitNumber: unitRow?.unit_number ?? 1,
-      unitTitle: unitRow?.title || "module",
-      topicNumber: topicRow.topic_number || "1.1",
-      topicTitle: topicRow.title || "lecture",
-    });
-  }
-
-  const fallbackBucket =
-    (topicRow.pdf_storage_bucket as string | null) || "notes-bucket";
-
-  // 5. Adaptive HLS delivery (.m3u8 manifest & .ts/.m4s/.key segments)
+  // 4. Adaptive HLS delivery (.m3u8 master/media manifests & .ts/.m4s/.mp4/.key segments)
   if (isHlsManifestPath(videoPath)) {
     const segmentParam = request.nextUrl.searchParams.get("segment");
 
@@ -171,11 +119,54 @@ export async function GET(
       }
 
       const segmentPath = resolveHlsSegmentPath(videoPath, segmentParam);
+
+      // Child ABR rendition playlist (e.g. `720p.m3u8` / `480p.m3u8` referenced by `master.m3u8`)
+      if (segmentParam.toLowerCase().endsWith(".m3u8")) {
+        const childStream = await fetchPrivateStudyStream(
+          videoBucket,
+          segmentPath
+        );
+        if (!childStream) {
+          return NextResponse.json(
+            { error: "Requested HLS rendition playlist was not found." },
+            { status: 404 }
+          );
+        }
+
+        const rawChildManifest = await new Response(childStream.body).text();
+        try {
+          await syncTopicVideoDuration(
+            auth.topic.id,
+            parseHlsPlaylistDurationSeconds(rawChildManifest)
+          );
+        } catch {
+          // Never block playback on telemetry bookkeeping.
+        }
+
+        const rewrittenChild = rewriteHlsManifestSegments(
+          rawChildManifest,
+          auth.topic.id,
+          ticket || ""
+        );
+
+        return new NextResponse(rewrittenChild, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.apple.mpegurl",
+            "Cache-Control": "private, no-store, no-cache, must-revalidate",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+
+      const isDecryptionKey = segmentParam.toLowerCase().endsWith(".key");
       const segmentContentType = segmentParam.endsWith(".ts")
         ? "video/mp2t"
         : segmentParam.endsWith(".m4s")
           ? "video/iso.segment"
-          : "application/octet-stream";
+          : segmentParam.endsWith(".mp4")
+            ? "video/mp4"
+            : "application/octet-stream";
 
       const segmentHeaders: Record<string, string> = {
         "Content-Type": segmentContentType,
@@ -183,11 +174,13 @@ export async function GET(
         "X-Content-Type-Options": "nosniff",
       };
 
-      const edgeCache = (
-        globalThis as unknown as { caches?: { default?: Cache } }
-      ).caches?.default;
+      // NEVER cache decryption keys (`.key`) in Cloudflare Edge Cache
+      const edgeCache = !isDecryptionKey
+        ? (globalThis as unknown as { caches?: { default?: Cache } }).caches
+            ?.default
+        : undefined;
       const cacheKey = new Request(
-        `https://r2-cache.qoncepto.internal/hls/${encodeURIComponent(segmentPath)}`,
+        `https://r2-cache.qoncepto.internal/hls/${encodeURIComponent(videoBucket)}/${encodeURIComponent(segmentPath)}`,
         { method: "GET" }
       );
 
@@ -207,9 +200,10 @@ export async function GET(
         }
       }
 
-      const segmentStream =
-        (await fetchPrivateStudyStream("videos-bucket", segmentPath)) ||
-        (await fetchPrivateStudyStream(fallbackBucket, segmentPath));
+      const segmentStream = await fetchPrivateStudyStream(
+        videoBucket,
+        segmentPath
+      );
 
       if (!segmentStream) {
         return NextResponse.json(
@@ -231,12 +225,14 @@ export async function GET(
         if (segmentStream.contentLength) {
           cacheHeaders["Content-Length"] = segmentStream.contentLength;
         }
-        void edgeCache
-          .put(
-            cacheKey,
-            new Response(cacheBody, { status: 200, headers: cacheHeaders })
-          )
-          .catch(() => {});
+        runBackgroundTask(
+          edgeCache
+            .put(
+              cacheKey,
+              new Response(cacheBody, { status: 200, headers: cacheHeaders })
+            )
+            .catch(() => {})
+        );
 
         return new NextResponse(clientBody, {
           status: 200,
@@ -250,9 +246,7 @@ export async function GET(
       });
     }
 
-    const manifestStream =
-      (await fetchPrivateStudyStream("videos-bucket", videoPath)) ||
-      (await fetchPrivateStudyStream(fallbackBucket, videoPath));
+    const manifestStream = await fetchPrivateStudyStream(videoBucket, videoPath);
 
     if (!manifestStream) {
       return NextResponse.json(
@@ -267,7 +261,7 @@ export async function GET(
     // watch-hour heartbeat cap. Edge-cache marker makes this a no-op on repeat loads.
     try {
       await syncTopicVideoDuration(
-        topicId,
+        auth.topic.id,
         parseHlsPlaylistDurationSeconds(rawManifest)
       );
     } catch {
@@ -276,7 +270,7 @@ export async function GET(
 
     const rewrittenManifest = rewriteHlsManifestSegments(
       rawManifest,
-      topicId,
+      auth.topic.id,
       ticket || ""
     );
 
@@ -290,11 +284,13 @@ export async function GET(
     });
   }
 
-  // 6. Standard MP4 Range / 206 Partial Content streaming
+  // 5. Standard MP4 Range / 206 Partial Content streaming
   const rangeHeader = request.headers.get("range");
-  const videoStream =
-    (await fetchPrivateStudyStream("videos-bucket", videoPath, rangeHeader)) ||
-    (await fetchPrivateStudyStream(fallbackBucket, videoPath, rangeHeader));
+  const videoStream = await fetchPrivateStudyStream(
+    videoBucket,
+    videoPath,
+    rangeHeader
+  );
 
   if (!videoStream) {
     return NextResponse.json(

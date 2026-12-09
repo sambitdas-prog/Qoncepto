@@ -113,8 +113,7 @@ function isFastAllowedAcademicOrPersonalDomain(domain: string): boolean {
     domain.endsWith(".edu") ||
     domain.endsWith(".edu.in") ||
     domain.endsWith(".ac.in") ||
-    domain.endsWith(".ac.uk") ||
-    domain.endsWith(".org.in")
+    domain.endsWith(".ac.uk")
   );
 }
 

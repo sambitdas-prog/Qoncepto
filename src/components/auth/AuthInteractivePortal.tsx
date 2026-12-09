@@ -11,10 +11,12 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
-  registerSingleDeviceLogin,
-  verifyEmailSecurityOnServer,
+  requestPasswordResetAction,
+  resendSignUpOtpAction,
+  signInWithEmailPasswordAction,
+  signUpWithEmailPasswordAction,
+  verifySignUpOtpAction,
 } from "@/app/(auth)/actions";
 import {
   emailSchema,
@@ -86,7 +88,6 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
 
   const [otpDigits, setOtpDigits] = useState<string[]>([
@@ -211,66 +212,27 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         phone: validPhone,
         password: validPassword,
       } = parsed.data;
-      const nameParts = validName.split(/\s+/);
-      const firstName = nameParts[0] || validName;
-      const lastName = nameParts.slice(1).join(" ");
 
       try {
         setIsSubmitting(true);
 
-        // Server-side multi-layer disposable email & MX record verification
-        const emailSecurity = await verifyEmailSecurityOnServer(validEmail);
-        if (!emailSecurity.allowed) {
-          setFormError(
-            emailSecurity.reason ||
-              "Temporary or disposable email services are strictly blocked."
-          );
-          return;
-        }
-
-        const supabase = createBrowserSupabaseClient();
-        const origin =
-          typeof window !== "undefined" ? window.location.origin : "";
-
-        const { data, error } = await supabase.auth.signUp({
+        const result = await signUpWithEmailPasswordAction({
+          fullName: validName,
           email: validEmail,
+          phone: validPhone,
           password: validPassword,
-          options: {
-            emailRedirectTo: `${origin}/auth/callback?next=/onboarding`,
-            data: {
-              full_name: validName,
-              first_name: firstName,
-              last_name: lastName,
-              phone_number: validPhone,
-              year: new Date().getFullYear(),
-            },
-          },
-        });
-
-        if (error) {
-          setFormError(error.message);
-          return;
-        }
-
-        // Supabase returns an empty identities array if the email is already registered
-        if (
-          data.user &&
-          Array.isArray(data.user.identities) &&
-          data.user.identities.length === 0
-        ) {
-          setFormError(
-            "An account with this email already exists. Please Sign In instead."
-          );
-          return;
-        }
-
-        // If email confirmation is disabled in Supabase, session is returned immediately
-        if (data.session) {
-          await registerSingleDeviceLogin(
+          deviceInfo:
             typeof navigator !== "undefined"
               ? navigator.userAgent
-              : "Web Browser"
-          );
+              : "Web Browser",
+        });
+
+        if (!result.ok) {
+          setFormError(result.error || "Unable to create account right now.");
+          return;
+        }
+
+        if (result.immediateSession) {
           router.push("/onboarding");
           router.refresh();
           return;
@@ -295,7 +257,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
     }
 
     // ===============================================================
-    // FLOW B: SIGN IN -> MANUAL EMAIL & PASSWORD AUTHENTICATION
+    // FLOW B: SIGN IN -> AUTHORITATIVE SERVER ACTION AUTHENTICATION
     // ===============================================================
     const parsedEmail = emailSchema.safeParse(email);
     if (!parsedEmail.success) {
@@ -321,40 +283,28 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
     try {
       setIsSubmitting(true);
 
-      // Server-side disposable email & MX record check
-      const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
-      if (!emailSecurity.allowed) {
-        setFormError(
-          emailSecurity.reason ||
-            "Temporary or disposable email services are strictly blocked."
-        );
-        return;
-      }
-
-      const supabase = createBrowserSupabaseClient();
-
-      const { error } = await supabase.auth.signInWithPassword({
+      const result = await signInWithEmailPasswordAction({
         email: parsedEmail.data,
         password: parsedSignIn.data.password,
+        deviceInfo:
+          typeof navigator !== "undefined"
+            ? navigator.userAgent
+            : "Web Browser",
       });
 
-      if (error) {
-        if (error.message.toLowerCase().includes("email not confirmed")) {
+      if (!result.ok) {
+        if (result.needsEmailVerification) {
           setStep("otp");
           setResendCooldown(60);
           setStatusBanner(
-            "Please verify your 6-digit email code to finish activating your account."
+            result.error ||
+              "Please verify your 6-digit email code to finish activating your account."
           );
           return;
         }
-        setFormError("Invalid email or password.");
+        setFormError(result.error || "Invalid email or password.");
         return;
       }
-
-      // Register this device as the sole active session & immediately expire older devices
-      await registerSingleDeviceLogin(
-        typeof navigator !== "undefined" ? navigator.userAgent : "Web Browser"
-      );
 
       router.push("/app/dashboard");
       router.refresh();
@@ -387,31 +337,19 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
       setIsSubmitting(true);
 
       const validEmail = emailSchema.parse(email);
-      const emailSecurity = await verifyEmailSecurityOnServer(validEmail);
-      if (!emailSecurity.allowed) {
-        setFormError(
-          emailSecurity.reason ||
-            "Temporary or disposable email services are strictly blocked."
-        );
-        return;
-      }
-
-      const supabase = createBrowserSupabaseClient();
-
-      const { error } = await supabase.auth.verifyOtp({
+      const result = await verifySignUpOtpAction({
         email: validEmail,
         token: parsedOtp.data.token,
-        type: "signup",
+        deviceInfo:
+          typeof navigator !== "undefined"
+            ? navigator.userAgent
+            : "Web Browser",
       });
 
-      if (error) {
-        setFormError(error.message || "Invalid or expired verification code.");
+      if (!result.ok) {
+        setFormError(result.error || "Invalid or expired verification code.");
         return;
       }
-
-      await registerSingleDeviceLogin(
-        typeof navigator !== "undefined" ? navigator.userAgent : "Web Browser"
-      );
 
       router.push("/onboarding");
       router.refresh();
@@ -440,23 +378,9 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
     }
 
     try {
-      const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
-      if (!emailSecurity.allowed) {
-        setFormError(
-          emailSecurity.reason ||
-            "Temporary or disposable email services are strictly blocked."
-        );
-        return;
-      }
-
-      const supabase = createBrowserSupabaseClient();
-      const { error } = await supabase.auth.resend({
-        type: "signup",
-        email: parsedEmail.data,
-      });
-
-      if (error) {
-        setFormError(error.message);
+      const result = await resendSignUpOtpAction(parsedEmail.data);
+      if (!result.ok) {
+        setFormError(result.error || "Could not resend code.");
         return;
       }
 
@@ -487,33 +411,11 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
     try {
       setIsSubmitting(true);
 
-      const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
-      if (!emailSecurity.allowed) {
+      const result = await requestPasswordResetAction(parsedEmail.data);
+      if (!result.ok) {
         setFormError(
-          emailSecurity.reason ||
-            "Temporary or disposable email services are strictly blocked."
+          result.error || "Unable to send password reset email right now."
         );
-        return;
-      }
-
-      const supabase = createBrowserSupabaseClient();
-      const origin =
-        typeof window !== "undefined" ? window.location.origin : "";
-
-      if (typeof document !== "undefined") {
-        document.cookie =
-          "qoncepto_recovery_flow=1; path=/; max-age=3600; SameSite=Lax";
-      }
-
-      const { error } = await supabase.auth.resetPasswordForEmail(
-        parsedEmail.data,
-        {
-          redirectTo: `${origin}/reset-password`,
-        }
-      );
-
-      if (error) {
-        setFormError(error.message);
         return;
       }
 
@@ -801,20 +703,9 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
           </div>
         </div>
 
-        {/* Remember Me & Forgot Password Row (Sign In Only) */}
+        {/* Forgot Password Row (Sign In Only) */}
         {isSignIn && (
-          <div className="flex items-center justify-between pt-1 text-xs">
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-[#717588] font-medium">
-              <input
-                type="checkbox"
-                name="remember-me"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 rounded accent-[#5B4DFF] cursor-pointer"
-              />
-              <span>Remember me</span>
-            </label>
-
+          <div className="flex items-center justify-end pt-1 text-xs">
             <button
               type="button"
               onClick={handleForgotPassword}

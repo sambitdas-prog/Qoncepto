@@ -1,23 +1,47 @@
 "use server";
 
-import { cookies } from "next/headers";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { cookies, headers } from "next/headers";
+import { PLATFORM_INFO } from "@/lib/legal/navigation";
+import {
+  DEVICE_COOKIE_NAME,
+  RECOVERY_FLOW_COOKIE_NAME,
+  RECOVERY_GRANT_COOKIE_NAME,
+  checkVerifiedStudentIdentity,
+  verifyUserDeviceSession,
+} from "@/lib/security/device-session";
+import {
+  applyDeviceSessionCookie,
+  applyRecoveryGrantCookie,
+  clearDeviceSessionCookie,
+  clearRecoveryGrantCookie,
+  createRecoveryGrantToken,
+  invalidateServerDeviceSession,
+  stampServerDeviceSession,
+  verifyRecoveryGrantToken,
+} from "@/lib/security/session-lock";
+import { parseJwtPayload } from "@/lib/supabase/jwt";
+import {
+  createServerSupabaseClient,
+  getAuthenticatedUser,
+} from "@/lib/supabase/server";
 import {
   DISPOSABLE_EMAIL_DOMAINS,
   DISPOSABLE_MX_PATTERNS,
   HIGH_ABUSE_BURNER_TLDS,
   emailSchema,
   isDisposableEmail,
+  otpVerifySchema,
+  resetPasswordSchema,
+  signInSchema,
+  signUpSchema,
 } from "@/lib/validation/auth";
+import { changePasswordInProfileSchema } from "@/lib/validation/profile";
 
 export type EmailSecurityResult = {
   allowed: boolean;
   reason?: string;
 };
 
-/**
- * Trusted major email providers and academic TLDs that do not need slow DNS/API checks.
- */
 const TRUSTED_MAJOR_DOMAINS = new Set([
   "gmail.com",
   "google.com",
@@ -44,8 +68,7 @@ function isTrustedAcademicDomain(domain: string): boolean {
     domain.endsWith(".edu.in") ||
     domain.endsWith(".ac.in") ||
     domain.endsWith(".ac.uk") ||
-    domain.endsWith(".edu.au") ||
-    domain.endsWith(".org.in")
+    domain.endsWith(".edu.au")
   );
 }
 
@@ -56,8 +79,6 @@ const domainSecurityCache = new Map<
   string,
   { result: EmailSecurityResult; expiresAt: number }
 >();
-
-const inFlightDomainChecks = new Map<string, Promise<EmailSecurityResult>>();
 
 function getCachedDomainResult(domain: string): EmailSecurityResult | null {
   const cached = domainSecurityCache.get(domain);
@@ -80,6 +101,59 @@ function setCachedDomainResult(domain: string, result: EmailSecurityResult) {
   });
 }
 
+async function resolveRequestOrigin(): Promise<string> {
+  const configured =
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // Fall through to request headers
+    }
+  }
+
+  try {
+    const hdrs = await headers();
+    const rawHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+    if (rawHost && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost.trim())) {
+      const host = rawHost.trim();
+      const isLocal =
+        host.startsWith("localhost") || host.startsWith("127.0.0.1");
+      const proto = isLocal ? "http" : "https";
+      return `${proto}://${host}`;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return PLATFORM_INFO.url;
+}
+
+async function sendDisplacedSessionAlert(params: {
+  email: string;
+  studentName: string;
+  newDeviceRaw: string;
+  previousDeviceRaw: string;
+  loginTimeIso: string;
+}) {
+  const siteUrl = await resolveRequestOrigin();
+
+  await Promise.race([
+    import("@/lib/mail/security-alert").then(({ sendSessionReplacedEmail }) =>
+      sendSessionReplacedEmail({
+        toEmail: params.email,
+        studentName: params.studentName,
+        newDeviceRaw: params.newDeviceRaw,
+        previousDeviceRaw: params.previousDeviceRaw,
+        loginTimeIso: params.loginTimeIso,
+        siteUrl,
+      })
+    ),
+    new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+  ]).catch(() => {});
+}
+
 interface DohJsonResponse {
   Status?: number;
   Answer?: Array<{
@@ -88,9 +162,6 @@ interface DohJsonResponse {
   }>;
 }
 
-/**
- * Edge-compatible DNS MX lookup via DNS-over-HTTPS (Cloudflare DoH with Google DoH fallback).
- */
 async function resolveMxViaDoH(
   domain: string
 ): Promise<Array<{ exchange: string; priority: number }>> {
@@ -117,7 +188,6 @@ async function resolveMxViaDoH(
       }
 
       const json = (await res.json()) as DohJsonResponse;
-      // RFC 1035 / DoH RCODEs: 2 = SERVFAIL, 3 = NXDOMAIN (Non-Existent Domain)
       if (json.Status === 3 || json.Status === 2) {
         const dnsErr = new Error(
           `DNS lookup failed with status ${json.Status}`
@@ -157,15 +227,17 @@ async function resolveMxViaDoH(
 
 async function inspectCustomDomainOnServer(
   domain: string
-): Promise<EmailSecurityResult> {
-  // Layer 2: Live DNS MX Record Inspection via DNS-over-HTTPS (MX -> Mail Exchange)
-  // Catches brand-new burner domains that point their MX records to temp-mail.org, mail.tm, inboxes.com, etc.
+): Promise<EmailSecurityResult & { cacheable: boolean }> {
+  let mxLookupSucceeded = false;
+
   try {
     const mxRecords = await resolveMxViaDoH(domain);
+    mxLookupSucceeded = true;
 
     if (!mxRecords || mxRecords.length === 0) {
       return {
         allowed: false,
+        cacheable: true,
         reason:
           "This email domain does not have a valid mail server. Please use a valid email address.",
       };
@@ -173,24 +245,23 @@ async function inspectCustomDomainOnServer(
 
     for (const record of mxRecords) {
       const exchange = (record.exchange || "").toLowerCase().replace(/\.$/, "");
-
       if (!exchange) continue;
 
-      // Check if the MX host itself is in the 100k+ disposable domain set
       if (DISPOSABLE_EMAIL_DOMAINS.has(exchange)) {
         return {
           allowed: false,
+          cacheable: true,
           reason:
             "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
         };
       }
 
-      // Check parent domain of the MX server (e.g. mx1.temp-mail.org -> temp-mail.org) and MX TLD
       const mxParts = exchange.split(".");
       const mxTld = mxParts[mxParts.length - 1];
       if (mxTld && HIGH_ABUSE_BURNER_TLDS.has(mxTld)) {
         return {
           allowed: false,
+          cacheable: true,
           reason:
             "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
         };
@@ -201,17 +272,18 @@ async function inspectCustomDomainOnServer(
         if (DISPOSABLE_EMAIL_DOMAINS.has(mxParent)) {
           return {
             allowed: false,
+            cacheable: true,
             reason:
               "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
           };
         }
       }
 
-      // Check against known disposable MX server fingerprints
       for (const pattern of DISPOSABLE_MX_PATTERNS) {
         if (exchange.includes(pattern)) {
           return {
             allowed: false,
+            cacheable: true,
             reason:
               "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
           };
@@ -219,7 +291,6 @@ async function inspectCustomDomainOnServer(
       }
     }
   } catch (err) {
-    // If domain does not exist or has no mail records, reject immediately
     const code = (err as { code?: string })?.code;
     if (
       code === "ENOTFOUND" ||
@@ -230,13 +301,14 @@ async function inspectCustomDomainOnServer(
     ) {
       return {
         allowed: false,
+        cacheable: true,
         reason:
           "This email domain cannot receive mail. Please enter a valid personal or university email.",
       };
     }
   }
 
-  // Layer 3: Real-time zero-day disposable domain lookup via DeBounce + MailCheck APIs
+  let apiVerified = false;
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
@@ -261,10 +333,12 @@ async function inspectCustomDomainOnServer(
     clearTimeout(timeout);
 
     if (debounceRes.status === "fulfilled" && debounceRes.value.ok) {
+      apiVerified = true;
       const data = (await debounceRes.value.json()) as { disposable?: string };
       if (data.disposable === "true") {
         return {
           allowed: false,
+          cacheable: true,
           reason:
             "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
         };
@@ -272,6 +346,7 @@ async function inspectCustomDomainOnServer(
     }
 
     if (mailcheckRes.status === "fulfilled" && mailcheckRes.value.ok) {
+      apiVerified = true;
       const data = (await mailcheckRes.value.json()) as {
         disposable?: boolean;
         mx?: boolean;
@@ -279,25 +354,26 @@ async function inspectCustomDomainOnServer(
       if (data.disposable === true || data.mx === false) {
         return {
           allowed: false,
+          cacheable: true,
           reason:
             "Temporary or disposable email services are strictly blocked. Please use a valid personal or university email.",
         };
       }
     }
   } catch {
-    // If external API times out, rely on Layer 1 (100k+ list) + Layer 2 (MX server inspection)
+    // Transient external API timeout — do NOT cache as allowed
   }
 
-  return { allowed: true };
+  // Only cache positive allow results when at least MX lookup or external API succeeded
+  return {
+    allowed: true,
+    cacheable: mxLookupSucceeded && apiVerified,
+  };
 }
 
 /**
- * Multi-layer server-side email security gatekeeper with in-memory TTL caching
- * and concurrent request coalescing (thundering-herd protection):
- * 1. Zod syntax + 100,000+ disposable domain blocklist + subdomain & keyword check (~0.01ms).
- * 2. Fast-path for mainstream & official university domains (~0.01ms).
- * 3. Bounded TTL cache + in-flight request deduplication for custom domains.
- * 4. Live DNS MX Record lookup + DeBounce / MailCheck API verification.
+ * Multi-layer server-side email security gatekeeper (Cloudflare Workers isolate-safe:
+ * no cross-request Promise sharing, never caches transient lookup failures as allowed).
  */
 export async function verifyEmailSecurityOnServer(
   rawEmail: string
@@ -323,45 +399,35 @@ export async function verifyEmailSecurityOnServer(
     };
   }
 
-  // Fast-path for trusted mainstream & official university domains (0 network calls)
   if (TRUSTED_MAJOR_DOMAINS.has(domain) || isTrustedAcademicDomain(domain)) {
     return { allowed: true };
   }
 
-  // Check in-memory TTL cache first
   const cachedResult = getCachedDomainResult(domain);
   if (cachedResult) {
     return cachedResult;
   }
 
-  // Deduplicate concurrent checks for the same custom domain (thundering-herd protection)
-  const existingInFlight = inFlightDomainChecks.get(domain);
-  if (existingInFlight) {
-    return existingInFlight;
+  const inspected = await inspectCustomDomainOnServer(domain);
+  const result: EmailSecurityResult = {
+    allowed: inspected.allowed,
+    reason: inspected.reason,
+  };
+  if (inspected.cacheable) {
+    setCachedDomainResult(domain, result);
   }
-
-  const checkPromise = inspectCustomDomainOnServer(domain)
-    .then((result) => {
-      setCachedDomainResult(domain, result);
-      return result;
-    })
-    .finally(() => {
-      inFlightDomainChecks.delete(domain);
-    });
-
-  inFlightDomainChecks.set(domain, checkPromise);
-  return checkPromise;
+  return result;
 }
 
 /**
- * Registers the current browser/device as the sole active session for this user:
- * 1. Revokes all other sessions in Supabase (`signOut({ scope: "others" })`).
- * 2. Stamps a fresh cryptographic `active_device_token` into `user_metadata` and the browser cookie.
- * 3. Detects whether an existing session on another device/browser was just displaced.
+ * Registers the current browser/device as the sole active session for the authenticated
+ * user using tamper-proof server-only `app_metadata.active_device_hash` + HttpOnly cookie.
  */
 export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
+  ok: boolean;
   deviceToken: string | null;
   replacedPreviousDevice: boolean;
+  error?: string;
 }> {
   try {
     const supabase = await createServerSupabaseClient();
@@ -371,51 +437,56 @@ export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
     } = await supabase.auth.getUser();
 
     if (error || !user) {
-      return { deviceToken: null, replacedPreviousDevice: false };
+      return {
+        ok: false,
+        deviceToken: null,
+        replacedPreviousDevice: false,
+        error: "Session expired.",
+      };
+    }
+
+    const identity = checkVerifiedStudentIdentity(user);
+    if (!identity.ok) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      return {
+        ok: false,
+        deviceToken: null,
+        replacedPreviousDevice: false,
+        error: "Email verification is required before signing in.",
+      };
     }
 
     const cookieStore = await cookies();
     const existingDeviceCookie =
-      cookieStore.get("qoncepto_device_token")?.value || null;
-    const previousActiveToken =
-      typeof user.user_metadata?.active_device_token === "string"
-        ? user.user_metadata.active_device_token
-        : null;
-    const previousDeviceInfo =
-      typeof user.user_metadata?.active_device_info === "string"
-        ? user.user_metadata.active_device_info
-        : "Previous Browser / Device";
-
-    const replacedPreviousDevice = Boolean(
-      previousActiveToken && previousActiveToken !== existingDeviceCookie
-    );
-
-    const newDeviceToken = globalThis.crypto.randomUUID();
-    const loginTimestamp = new Date().toISOString();
+      cookieStore.get(DEVICE_COOKIE_NAME)?.value || null;
 
     // 1. Revoke all other device refresh tokens in Supabase Auth
     await supabase.auth.signOut({ scope: "others" }).catch(() => {});
 
-    // 2. Stamp the new active_device_token onto the user's metadata
-    await supabase.auth.updateUser({
-      data: {
-        active_device_token: newDeviceToken,
-        active_device_info: deviceInfo || "Web Browser",
-        active_login_at: loginTimestamp,
-        year: new Date().getFullYear(),
-      },
+    // 2. Stamp tamper-proof SHA-256 hash into server-only `app_metadata`
+    const stamped = await stampServerDeviceSession({
+      user,
+      existingCookieToken: existingDeviceCookie,
+      deviceInfo,
     });
 
-    // 3. Persist the matching token in this browser's cookies
-    cookieStore.set("qoncepto_device_token", newDeviceToken, {
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30, // 30 days
-      sameSite: "lax",
-      httpOnly: false,
-    });
+    if (!stamped.ok || !stamped.deviceToken) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      return {
+        ok: false,
+        deviceToken: null,
+        replacedPreviousDevice: false,
+        error:
+          stamped.error ||
+          "Could not initialize secure session lock. Please try again.",
+      };
+    }
 
-    // 4. If an existing session on another device was displaced, send security alert email
-    if (replacedPreviousDevice && user.email) {
+    // 3. Persist the matching token in an HttpOnly; Secure cookie
+    applyDeviceSessionCookie(cookieStore, stamped.deviceToken);
+
+    // 4. Send security alert email if an active session on another device was displaced
+    if (stamped.replacedPreviousDevice && user.email) {
       const studentName =
         (
           user.user_metadata?.full_name ||
@@ -426,37 +497,33 @@ export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
           .toString()
           .trim() || "Student";
 
-      const siteUrl =
-        process.env.NEXT_PUBLIC_SITE_URL ||
-        process.env.NEXT_PUBLIC_APP_URL ||
-        "https://qoncepto.vercel.app";
-
-      await Promise.race([
-        import("@/lib/mail/security-alert").then(({ sendSessionReplacedEmail }) =>
-          sendSessionReplacedEmail({
-            toEmail: user.email!,
-            studentName,
-            newDeviceRaw: deviceInfo || "Web Browser",
-            previousDeviceRaw: previousDeviceInfo,
-            loginTimeIso: loginTimestamp,
-            siteUrl,
-          })
-        ),
-        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-      ]).catch(() => {});
+      await sendDisplacedSessionAlert({
+        email: user.email,
+        studentName,
+        newDeviceRaw: deviceInfo || "Web Browser",
+        previousDeviceRaw: stamped.previousDeviceInfo,
+        loginTimeIso: stamped.loginTimestamp,
+      });
     }
 
     return {
-      deviceToken: newDeviceToken,
-      replacedPreviousDevice,
+      ok: true,
+      deviceToken: stamped.deviceToken,
+      replacedPreviousDevice: stamped.replacedPreviousDevice,
     };
   } catch {
-    return { deviceToken: null, replacedPreviousDevice: false };
+    return {
+      ok: false,
+      deviceToken: null,
+      replacedPreviousDevice: false,
+      error: "Unable to complete secure device registration.",
+    };
   }
 }
 
 /**
- * Clears the active device token when the student explicitly signs out.
+ * Invalidates the active device lock via a `"revoked:<random>"` tombstone (never `null`)
+ * and clears all server-side auth & device cookies on sign-out.
  */
 export async function clearSingleDeviceSession(): Promise<void> {
   try {
@@ -466,18 +533,746 @@ export async function clearSingleDeviceSession(): Promise<void> {
     } = await supabase.auth.getUser();
 
     if (user) {
-      await supabase.auth
-        .updateUser({
-          data: {
-            active_device_token: null,
-          },
-        })
-        .catch(() => {});
+      await invalidateServerDeviceSession(user);
     }
 
     const cookieStore = await cookies();
-    cookieStore.delete("qoncepto_device_token");
+    clearDeviceSessionCookie(cookieStore);
+    clearRecoveryGrantCookie(cookieStore);
+    cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
   } catch {
-    // Ignore errors during sign-out cleanup
+    // Ignore cleanup errors during sign-out
+  }
+}
+
+/**
+ * Authoritative Server Action for Student Sign-In (Email + Password).
+ * Enforces Zod validation, disposable email blocking, verified email status,
+ * single-device session replacement, and HttpOnly cookie minting atomically on the server.
+ */
+export async function signInWithEmailPasswordAction(input: {
+  email: string;
+  password: string;
+  deviceInfo?: string;
+}): Promise<{
+  ok: boolean;
+  needsEmailVerification?: boolean;
+  error?: string;
+}> {
+  const parsedEmail = emailSchema.safeParse(input.email);
+  if (!parsedEmail.success) {
+    return {
+      ok: false,
+      error:
+        parsedEmail.error.issues[0]?.message ||
+        "Please enter a valid email address.",
+    };
+  }
+
+  const parsedSignIn = signInSchema.safeParse({
+    identifier: parsedEmail.data,
+    password: input.password,
+  });
+  if (!parsedSignIn.success) {
+    return {
+      ok: false,
+      error:
+        parsedSignIn.error.issues[0]?.message || "Invalid email or password.",
+    };
+  }
+
+  const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: parsedEmail.data,
+    password: parsedSignIn.data.password,
+  });
+
+  if (error || !data.user) {
+    if (error?.message.toLowerCase().includes("email not confirmed")) {
+      return {
+        ok: false,
+        needsEmailVerification: true,
+        error:
+          "Please verify your 6-digit email code to finish activating your account.",
+      };
+    }
+    return { ok: false, error: "Invalid email or password." };
+  }
+
+  const identityCheck = checkVerifiedStudentIdentity(data.user);
+  if (!identityCheck.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    if (identityCheck.reason === "unconfirmed_email") {
+      return {
+        ok: false,
+        needsEmailVerification: true,
+        error:
+          "Please verify your 6-digit email code to finish activating your account.",
+      };
+    }
+    return { ok: false, error: "Invalid email or password." };
+  }
+
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: reg.error || "Unable to initialize secure session.",
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Authoritative Server Action for Student Sign-Up (Name + Email + Phone + Strong Password).
+ * Enforces multi-layer disposable email checks on the server before creating any account,
+ * and rejects unconfirmed auto-sessions.
+ */
+export async function signUpWithEmailPasswordAction(input: {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  deviceInfo?: string;
+}): Promise<{
+  ok: boolean;
+  requiresOtp?: boolean;
+  immediateSession?: boolean;
+  error?: string;
+}> {
+  const parsed = signUpSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ||
+        "Please check your registration details.",
+    };
+  }
+
+  const {
+    fullName: validName,
+    email: validEmail,
+    phone: validPhone,
+    password: validPassword,
+  } = parsed.data;
+
+  const emailSecurity = await verifyEmailSecurityOnServer(validEmail);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const nameParts = validName.split(/\s+/);
+  const firstName = nameParts[0] || validName;
+  const lastName = nameParts.slice(1).join(" ");
+  const origin = await resolveRequestOrigin();
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.auth.signUp({
+    email: validEmail,
+    password: validPassword,
+    options: {
+      emailRedirectTo: `${origin}/auth/callback?next=/onboarding`,
+      data: {
+        full_name: validName,
+        first_name: firstName,
+        last_name: lastName,
+        phone_number: validPhone,
+        year: new Date().getFullYear(),
+      },
+    },
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  // Prevent account enumeration: do not leak whether the email is already registered;
+  // transition to the uniform 6-digit OTP verification step instead.
+  if (
+    data.user &&
+    Array.isArray(data.user.identities) &&
+    data.user.identities.length === 0
+  ) {
+    return { ok: true, requiresOtp: true };
+  }
+
+  // If Supabase returned a session immediately, ONLY allow entry if the email is genuinely confirmed
+  if (data.session && data.user) {
+    const identity = checkVerifiedStudentIdentity(data.user);
+    if (!identity.ok) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      return { ok: true, requiresOtp: true };
+    }
+
+    const reg = await registerSingleDeviceLogin(input.deviceInfo);
+    if (!reg.ok) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      return {
+        ok: false,
+        error: reg.error || "Unable to initialize secure session.",
+      };
+    }
+
+    return { ok: true, immediateSession: true };
+  }
+
+  return { ok: true, requiresOtp: true };
+}
+
+/**
+ * Authoritative Server Action for 6-digit Sign-Up Email OTP verification.
+ */
+export async function verifySignUpOtpAction(input: {
+  email: string;
+  token: string;
+  deviceInfo?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const parsedOtp = otpVerifySchema.safeParse({
+    identifier: input.email,
+    token: input.token,
+  });
+  if (!parsedOtp.success) {
+    return {
+      ok: false,
+      error:
+        parsedOtp.error.issues[0]?.message ||
+        "Please enter the complete 6-digit verification code.",
+    };
+  }
+
+  const parsedEmail = emailSchema.safeParse(input.email);
+  if (!parsedEmail.success) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+
+  const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: parsedEmail.data,
+    token: parsedOtp.data.token,
+    type: "signup",
+  });
+
+  if (error || !data.user) {
+    return {
+      ok: false,
+      error: error?.message || "Invalid or expired verification code.",
+    };
+  }
+
+  const identity = checkVerifiedStudentIdentity(data.user);
+  if (!identity.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: "Email verification could not be confirmed. Please try again.",
+    };
+  }
+
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: reg.error || "Unable to initialize secure session.",
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Server Action to resend a 6-digit Sign-Up verification OTP.
+ */
+export async function resendSignUpOtpAction(
+  rawEmail: string
+): Promise<{ ok: boolean; error?: string }> {
+  const parsedEmail = emailSchema.safeParse(rawEmail);
+  if (!parsedEmail.success) {
+    return {
+      ok: false,
+      error: parsedEmail.error.issues[0]?.message || "Invalid email address.",
+    };
+  }
+
+  const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.auth.resend({
+    type: "signup",
+    email: parsedEmail.data,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Server Action to send a Password Recovery link that always routes through
+ * `/auth/callback?next=/reset-password&type=recovery` so HttpOnly recovery grants
+ * and single-device locks are minted server-side.
+ */
+export async function requestPasswordResetAction(
+  rawEmail: string
+): Promise<{ ok: boolean; error?: string }> {
+  const parsedEmail = emailSchema.safeParse(rawEmail);
+  if (!parsedEmail.success) {
+    return {
+      ok: false,
+      error:
+        parsedEmail.error.issues[0]?.message ||
+        "Enter a valid email address above first to reset your password.",
+    };
+  }
+
+  const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const origin = await resolveRequestOrigin();
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    parsedEmail.data,
+    {
+      redirectTo: `${origin}/auth/callback?next=/reset-password&type=recovery`,
+    }
+  );
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Authoritative Server Action for in-profile password change:
+ * 1. Verifies authenticated & device-locked student.
+ * 2. Re-verifies current password ON THE SERVER.
+ * 3. Updates password, revokes all other sessions, and rotates `app_metadata.active_device_hash`.
+ */
+export async function changePasswordInProfileAction(input: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+  deviceInfo?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const student = await getAuthenticatedUser();
+  if (!student) {
+    return {
+      ok: false,
+      error: "Your session expired. Please sign in again.",
+    };
+  }
+
+  const parsed = changePasswordInProfileSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ||
+        "Please check your password entries.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+
+  if (student.email) {
+    const { error: verifyError } = await supabase.auth.signInWithPassword({
+      email: student.email,
+      password: parsed.data.currentPassword,
+    });
+    if (verifyError) {
+      return { ok: false, error: "Your current password is incorrect." };
+    }
+  } else if (student.verifiedPhone) {
+    const { error: verifyError } = await supabase.auth.signInWithPassword({
+      phone: student.verifiedPhone,
+      password: parsed.data.currentPassword,
+    });
+    if (verifyError) {
+      return { ok: false, error: "Your current password is incorrect." };
+    }
+  } else {
+    return {
+      ok: false,
+      error: "Password updates require a verified email or phone credential.",
+    };
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: parsed.data.newPassword,
+    data: {
+      year: new Date().getFullYear(),
+    },
+  });
+
+  if (updateError) {
+    return { ok: false, error: updateError.message };
+  }
+
+  // Terminate all other sessions & rotate the server-side single-device lock
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    return {
+      ok: false,
+      error:
+        reg.error ||
+        "Password updated, but session rotation failed. Please sign in again.",
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Handles implicit `#access_token=...&type=recovery` links on `/reset-password`:
+ * verifies the tokens server-side via `setSession` + `getUser`, asserts the JWT's
+ * `amr` claim contains `recovery`, stamps the device lock, and mints an HttpOnly
+ * HMAC-signed `qoncepto_recovery_grant` cookie.
+ */
+export async function exchangeImplicitRecoverySessionAction(input: {
+  accessToken: string;
+  refreshToken: string;
+  deviceInfo?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!input.accessToken || !input.refreshToken) {
+    return { ok: false, error: "Invalid or expired recovery link." };
+  }
+
+  const jwt = parseJwtPayload(input.accessToken);
+  const hasRecoveryAmr = Boolean(
+    jwt?.amr &&
+      Array.isArray(jwt.amr) &&
+      jwt.amr.some((entry) => entry?.method === "recovery")
+  );
+  if (!hasRecoveryAmr) {
+    return {
+      ok: false,
+      error: "This link is not a valid password recovery session.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.auth.setSession({
+    access_token: input.accessToken,
+    refresh_token: input.refreshToken,
+  });
+
+  if (error || !data.user) {
+    return {
+      ok: false,
+      error:
+        "This password reset link is invalid, expired, or has already been used.",
+    };
+  }
+
+  const {
+    data: { user: verifiedUser },
+    error: getUserError,
+  } = await supabase.auth.getUser();
+
+  if (getUserError || !verifiedUser) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error:
+        "This password reset link is invalid, expired, or has already been used.",
+    };
+  }
+
+  const identity = checkVerifiedStudentIdentity(verifiedUser);
+  if (!identity.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: "Account email is not eligible for password recovery.",
+    };
+  }
+
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return { ok: false, error: reg.error || "Session setup failed." };
+  }
+
+  const cookieStore = await cookies();
+  const grantToken = await createRecoveryGrantToken(verifiedUser.id);
+  applyRecoveryGrantCookie(cookieStore, grantToken);
+  cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
+
+  return { ok: true };
+}
+
+/**
+ * Completes a password recovery reset using the server-verified HttpOnly
+ * `qoncepto_recovery_grant` cookie, revokes other sessions, burns the recovery grant,
+ * and rotates the server-only device session lock.
+ */
+export async function completeRecoveryPasswordResetAction(input: {
+  password: string;
+  confirmPassword: string;
+  deviceInfo?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const parsed = resetPasswordSchema.safeParse({
+    password: input.password,
+    confirmPassword: input.confirmPassword,
+  });
+
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ||
+        "Please check your password entries.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error || !user) {
+    return {
+      ok: false,
+      error:
+        "Your recovery session has expired. Please request a fresh password reset link.",
+    };
+  }
+
+  const cookieStore = await cookies();
+  const grantCookie =
+    cookieStore.get(RECOVERY_GRANT_COOKIE_NAME)?.value || null;
+  const hasValidGrant = await verifyRecoveryGrantToken(grantCookie, user.id);
+
+  if (!hasValidGrant) {
+    return {
+      ok: false,
+      error:
+        "This password reset session is no longer valid. Please request a fresh link from the sign-in page.",
+    };
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: parsed.data.password,
+    data: {
+      year: new Date().getFullYear(),
+    },
+  });
+
+  if (updateError) {
+    return { ok: false, error: updateError.message };
+  }
+
+  // Burn the HttpOnly one-time recovery grant cookie immediately
+  clearRecoveryGrantCookie(cookieStore);
+  cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
+
+  // Revoke other devices & stamp fresh single-device session
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    return {
+      ok: false,
+      error:
+        reg.error ||
+        "Password updated, please sign in with your new password.",
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Burns the HttpOnly recovery grant when the student chooses "Go Direct to Dashboard"
+ * on `/reset-password` and ensures their single-device session lock is stamped.
+ */
+export async function completeRecoveryContinueToDashboardAction(
+  deviceInfo?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error || !user) {
+    return { ok: false, error: "Recovery session expired." };
+  }
+
+  const cookieStore = await cookies();
+  const grantCookie =
+    cookieStore.get(RECOVERY_GRANT_COOKIE_NAME)?.value || null;
+  const hasValidGrant = await verifyRecoveryGrantToken(grantCookie, user.id);
+
+  if (!hasValidGrant) {
+    return {
+      ok: false,
+      error: "Recovery session expired. Please sign in again.",
+    };
+  }
+
+  clearRecoveryGrantCookie(cookieStore);
+  cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
+
+  const reg = await registerSingleDeviceLogin(deviceInfo);
+  if (!reg.ok) {
+    return { ok: false, error: reg.error || "Session setup failed." };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Full server-side Sign Out: writes a `"revoked:<random>"` tombstone to
+ * `app_metadata.active_device_hash`, revokes Supabase sessions, and wipes all auth cookies.
+ */
+export async function signOutStudentAction(): Promise<{ ok: boolean }> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (user) {
+      await invalidateServerDeviceSession(user);
+    }
+
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+
+    const cookieStore = await cookies();
+    clearDeviceSessionCookie(cookieStore);
+    clearRecoveryGrantCookie(cookieStore);
+    cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
+    for (const c of cookieStore.getAll()) {
+      if (c.name.startsWith("sb-")) {
+        cookieStore.delete(c.name);
+      }
+    }
+  } catch {
+    // Ignore errors during cleanup
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Lightweight server-side session health check invoked by `<SingleSessionGuard />`
+ * on window focus / visibilitychange. Never exposes the HttpOnly device cookie to JS,
+ * and distinguishes explicit eviction from transient network errors.
+ */
+export async function getSessionHealthAction(): Promise<{
+  status: "ok" | "replaced" | "invalid" | "transient_error";
+}> {
+  try {
+    const cookieStore = await cookies();
+    const hasAuthCookie = cookieStore
+      .getAll()
+      .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
+
+    if (!hasAuthCookie) {
+      clearDeviceSessionCookie(cookieStore);
+      return { status: "invalid" };
+    }
+
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error) {
+      // Do NOT kick honest students out on transient 5xx/rate-limit errors
+      const status = (error as { status?: number }).status;
+      if (status && status >= 500) {
+        return { status: "transient_error" };
+      }
+      if (status === 429) {
+        return { status: "transient_error" };
+      }
+      clearDeviceSessionCookie(cookieStore);
+      return { status: "invalid" };
+    }
+
+    if (!user) {
+      clearDeviceSessionCookie(cookieStore);
+      return { status: "invalid" };
+    }
+
+    const identity = checkVerifiedStudentIdentity(user);
+    if (!identity.ok) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      clearDeviceSessionCookie(cookieStore);
+      return { status: "invalid" };
+    }
+
+    const browserDeviceToken =
+      cookieStore.get(DEVICE_COOKIE_NAME)?.value || null;
+    const deviceCheck = await verifyUserDeviceSession(user, browserDeviceToken);
+
+    if (!deviceCheck.valid) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      clearDeviceSessionCookie(cookieStore);
+      for (const c of cookieStore.getAll()) {
+        if (c.name.startsWith("sb-")) {
+          cookieStore.delete(c.name);
+        }
+      }
+      return {
+        status:
+          deviceCheck.reason === "mismatch" || deviceCheck.reason === "revoked"
+            ? "replaced"
+            : "invalid",
+      };
+    }
+
+    return { status: "ok" };
+  } catch {
+    return { status: "transient_error" };
   }
 }

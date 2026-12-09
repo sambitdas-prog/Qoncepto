@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,12 +11,16 @@ import {
   Loader2,
   ShieldCheck,
 } from "lucide-react";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import {
+  changePasswordInProfileAction,
+  requestPasswordResetAction,
+} from "@/app/(auth)/actions";
 import { getPasswordStrengthInfo } from "@/lib/validation/auth";
 import { changePasswordInProfileSchema } from "@/lib/validation/profile";
 import { useStudentProfile } from "./StudentProfileContext";
 
 export function ProfileSecurityTab() {
+  const router = useRouter();
   const { student, setCurrentView } = useStudentProfile();
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -58,44 +63,29 @@ export function ProfileSecurityTab() {
 
     try {
       setSubmitting(true);
-      const supabase = createBrowserSupabaseClient();
 
-      if (student.email) {
-        const { error: verifyError } = await supabase.auth.signInWithPassword({
-          email: student.email,
-          password: parsed.data.currentPassword,
-        });
-        if (verifyError) {
-          setError("Your current password is incorrect.");
-          return;
-        }
-      } else if (student.phone) {
-        const { error: verifyError } = await supabase.auth.signInWithPassword({
-          phone: student.phone,
-          password: parsed.data.currentPassword,
-        });
-        if (verifyError) {
-          setError("Your current password is incorrect.");
-          return;
-        }
-      }
-
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: parsed.data.newPassword,
-        data: {
-          year: new Date().getFullYear(),
-        },
+      const result = await changePasswordInProfileAction({
+        currentPassword: parsed.data.currentPassword,
+        newPassword: parsed.data.newPassword,
+        confirmPassword: parsed.data.confirmPassword,
+        deviceInfo:
+          typeof navigator !== "undefined"
+            ? navigator.userAgent
+            : "Web Browser",
       });
 
-      if (updateError) {
-        setError(updateError.message);
+      if (!result.ok) {
+        setError(result.error || "Unable to update password right now.");
         return;
       }
 
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSuccessMsg("Your password was updated successfully.");
+      setSuccessMsg(
+        "Your password was updated and all other sessions were revoked."
+      );
+      router.refresh();
       setTimeout(() => {
         setCurrentView("main");
       }, 900);
@@ -121,24 +111,10 @@ export function ProfileSecurityTab() {
 
     try {
       setSendingReset(true);
-      const supabase = createBrowserSupabaseClient();
+      const result = await requestPasswordResetAction(student.email);
 
-      if (typeof document !== "undefined") {
-        document.cookie =
-          "qoncepto_recovery_flow=1; path=/; max-age=3600; SameSite=Lax";
-      }
-
-      const origin =
-        typeof window !== "undefined" ? window.location.origin : "";
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
-        student.email,
-        {
-          redirectTo: `${origin}/reset-password`,
-        }
-      );
-
-      if (resetErr) {
-        setError(resetErr.message);
+      if (!result.ok) {
+        setError(result.error || "Could not send password reset link.");
         return;
       }
 

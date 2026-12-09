@@ -22,6 +22,7 @@ import {
   Hexagon,
   Layers,
   Lightbulb,
+  PlayCircle,
   Sigma,
   SunMedium,
   Target,
@@ -37,6 +38,7 @@ export type ChapterGridItem = {
   unit_number: number;
   title: string;
   topicsCount: number;
+  videosCount?: number;
 };
 
 type ChaptersGridClientProps = {
@@ -45,6 +47,7 @@ type ChaptersGridClientProps = {
   subjectName: string;
   semesterNumber: number;
   chapters: ChapterGridItem[];
+  mode?: "notes" | "videos";
 };
 
 type IconKey =
@@ -172,13 +175,17 @@ function ChapterCardBody({
   chapterIndex,
   subjectId,
   isCompleted,
+  mode,
 }: {
   chapter: ChapterGridItem;
   chapterIndex: number;
   subjectId: string;
   isCompleted: boolean;
+  mode: "notes" | "videos";
 }) {
   const { pending } = useLinkStatus();
+  const isVideosMode = mode === "videos";
+  const videosCount = chapter.videosCount ?? 0;
   const paddedNumber = String(chapter.unit_number).padStart(2, "0");
   const palette = getChapterAccentPalette(
     chapterIndex,
@@ -230,10 +237,23 @@ function ChapterCardBody({
                 <ChapterIcon title={chapter.title} index={chapterIndex} />
               </span>
 
-              {isCompleted && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                  Done
-                </span>
+              {isVideosMode ? (
+                videosCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-violet-200/70 bg-violet-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                    <PlayCircle className="h-3 w-3" />
+                    Ready
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center rounded-full border border-slate-200/70 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Soon
+                  </span>
+                )
+              ) : (
+                isCompleted && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    Done
+                  </span>
+                )
               )}
             </div>
 
@@ -246,11 +266,13 @@ function ChapterCardBody({
           {/* Footer Metadata & Action */}
           <div className="flex items-center justify-between border-t border-slate-200/70 pt-3 text-xs transition-colors duration-200">
             <span className="font-medium text-slate-500 transition-colors">
-              {chapter.topicsCount} {chapter.topicsCount === 1 ? "Topic" : "Topics"}
+              {isVideosMode
+                ? `${videosCount} ${videosCount === 1 ? "Lecture" : "Lectures"}`
+                : `${chapter.topicsCount} ${chapter.topicsCount === 1 ? "Topic" : "Topics"}`}
             </span>
 
             <span className="chapter-card-open inline-flex items-center gap-1 font-semibold text-slate-500 transition-colors duration-200">
-              <span>Open</span>
+              <span>{isVideosMode ? "Watch" : "Open"}</span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
             </span>
           </div>
@@ -294,12 +316,19 @@ export function ChaptersGridClient({
   subjectName,
   semesterNumber,
   chapters,
+  mode = "notes",
 }: ChaptersGridClientProps) {
   const progress = useSubjectProgress(subjectId);
+  const isVideosMode = mode === "videos";
 
   const completedInSubject = chapters.filter((ch) =>
     progress.completedUnits.includes(ch.unit_number)
   ).length;
+
+  const totalVideosInSubject = chapters.reduce(
+    (sum, ch) => sum + (ch.videosCount ?? 0),
+    0
+  );
 
   return (
     <div className="relative w-full pb-20">
@@ -319,10 +348,14 @@ export function ChaptersGridClient({
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-            {subjectName} Chapters
+            {isVideosMode
+              ? `${subjectName} Video Lectures`
+              : `${subjectName} Chapters`}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Select a chapter to explore its topics and study notes.
+            {isVideosMode
+              ? "Select a chapter to watch topic-wise protected video lectures."
+              : "Select a chapter to explore its topics and study notes."}
           </p>
         </div>
 
@@ -331,13 +364,23 @@ export function ChaptersGridClient({
             <span>
               {chapters.length} {chapters.length === 1 ? "Chapter" : "Chapters"}
             </span>
-            {completedInSubject > 0 && (
+            {isVideosMode ? (
               <>
                 <span className="text-slate-300">·</span>
-                <span className="text-emerald-600">
-                  {completedInSubject} Completed
+                <span className="text-violet-600">
+                  {totalVideosInSubject}{" "}
+                  {totalVideosInSubject === 1 ? "Lecture" : "Lectures"}
                 </span>
               </>
+            ) : (
+              completedInSubject > 0 && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-emerald-600">
+                    {completedInSubject} Completed
+                  </span>
+                </>
+              )
             )}
           </div>
         </div>
@@ -347,11 +390,14 @@ export function ChaptersGridClient({
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {chapters.map((chapter, index) => {
           const isCompleted = progress.completedUnits.includes(chapter.unit_number);
+          const cardHref = isVideosMode
+            ? `/app/subjects/${subjectId}/videos/${chapter.unit_number}`
+            : `/app/subjects/${subjectId}/notes/${chapter.unit_number}`;
 
           return (
             <Link
               key={chapter.id}
-              href={`/app/subjects/${subjectId}/notes/${chapter.unit_number}`}
+              href={cardHref}
               className="group block h-full rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#faf8ff]"
             >
               <ChapterCardBody
@@ -359,6 +405,7 @@ export function ChaptersGridClient({
                 chapterIndex={index}
                 subjectId={subjectId}
                 isCompleted={isCompleted}
+                mode={mode}
               />
             </Link>
           );

@@ -18,12 +18,41 @@ export interface Env {
 }
 
 const SEGMENT_CACHE_TTL_SECONDS = 2592000; // 30 days
+const MIN_SIGNING_SECRET_LENGTH = 32;
+const SAFE_MEDIA_PATH_REGEX = /^[a-zA-Z0-9/_.-]+$/;
 
-function buildCorsHeaders(request: Request, allowedOrigin: string): Headers {
+function parseAllowedOrigins(rawAllowed: string | undefined): Set<string> {
+  const origins = new Set<string>();
+  if (!rawAllowed) return origins;
+  for (const part of rawAllowed.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === "*") continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return origins;
+}
+
+/**
+ * Strictly validates `Origin` against an explicit allowlist.
+ * NEVER reflects arbitrary origins when `ALLOWED_ORIGIN === "*"` alongside
+ * `Access-Control-Allow-Credentials: true`.
+ */
+function buildCorsHeaders(
+  request: Request,
+  allowedOriginRaw: string | undefined
+): Headers {
   const origin = request.headers.get("Origin");
   const headers = new Headers();
+  const allowedOrigins = parseAllowedOrigins(allowedOriginRaw);
 
-  if (origin && (allowedOrigin === "*" || origin === allowedOrigin)) {
+  if (origin && allowedOrigins.has(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Credentials", "true");
     headers.set("Vary", "Origin");
@@ -114,36 +143,86 @@ const worker = {
       });
     }
 
+    // Fail closed if MEDIA_SIGNING_SECRET is missing or weak
+    const signingSecret = env.MEDIA_SIGNING_SECRET?.trim() ?? "";
+    if (signingSecret.length < MIN_SIGNING_SECRET_LENGTH) {
+      return new Response("Media gatekeeper misconfigured", {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     const url = new URL(request.url);
-    const key = url.pathname.replace(/^\/+/, "");
-    if (!key || key.includes("..")) {
+    const rawPathname = url.pathname;
+
+    // Reject encoded traversal (`%2e`), backslashes, `..`, or unexpected characters
+    if (
+      rawPathname.includes("%") ||
+      rawPathname.includes("..") ||
+      rawPathname.includes("\\") ||
+      !SAFE_MEDIA_PATH_REGEX.test(rawPathname)
+    ) {
       return new Response("Invalid media path", {
         status: 400,
         headers: corsHeaders,
       });
     }
 
-    const lecturePrefix = getLecturePrefix(url.pathname);
+    const key = rawPathname.replace(/^\/+/, "");
+    if (!key) {
+      return new Response("Invalid media path", {
+        status: 400,
+        headers: corsHeaders,
+      });
+    }
 
-    // 1. HLS Playlist (.m3u8): always validate ?token=&exp=, never cache, set scoped HttpOnly cookie
+    const lecturePrefix = getLecturePrefix(rawPathname);
+    const isHead = request.method === "HEAD";
+
+    // 1. HLS Playlist (.m3u8):
+    //    - Master/initial playlist validates `?token=&exp=` and issues the scoped `video_session` cookie.
+    //    - Child ABR rendition playlists (`720p.m3u8`, `480p.m3u8`) in the same `lecturePrefix`
+    //      authenticate via that scoped `video_session` cookie when `?token=` is absent.
     if (key.endsWith(".m3u8")) {
       const token = url.searchParams.get("token") || "";
       const expStr = url.searchParams.get("exp") || "";
-      const exp = Number(expStr);
+      const hasSignedQuery = token.length > 0 || expStr.length > 0;
 
-      if (!token || !Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) {
-        return new Response("Expired or missing stream token", {
-          status: 403,
-          headers: corsHeaders,
-        });
+      let isAuthorizedPlaylist = false;
+      let shouldSetSessionCookie = false;
+
+      if (hasSignedQuery) {
+        const exp = Number(expStr);
+        if (
+          token &&
+          Number.isFinite(exp) &&
+          Math.floor(Date.now() / 1000) <= exp
+        ) {
+          const expectedToken = await signHmacHex(
+            signingSecret,
+            `${lecturePrefix}:${expStr}`
+          );
+          if (constantTimeEqual(token, expectedToken)) {
+            isAuthorizedPlaylist = true;
+            shouldSetSessionCookie = true;
+          }
+        }
+      } else {
+        const cookieValue = parseCookie(
+          request.headers.get("Cookie"),
+          "video_session"
+        );
+        isAuthorizedPlaylist = await verifySessionCookie(
+          cookieValue,
+          lecturePrefix,
+          signingSecret
+        );
       }
 
-      const expectedToken = await signHmacHex(
-        env.MEDIA_SIGNING_SECRET,
-        `${lecturePrefix}:${expStr}`
-      );
-      if (!constantTimeEqual(token, expectedToken)) {
-        return new Response("Invalid stream signature", {
+      if (!isAuthorizedPlaylist) {
+        return new Response("Expired or missing stream token", {
           status: 403,
           headers: corsHeaders,
         });
@@ -157,43 +236,39 @@ const worker = {
         });
       }
 
-      // Issue a 4-hour scoped HttpOnly cookie for .ts segment requests in this lecture folder
-      const cookieExp = String(Math.floor(Date.now() / 1000) + 14400);
-      const cookieSig = await signHmacHex(
-        env.MEDIA_SIGNING_SECRET,
-        `cookie:${lecturePrefix}:${cookieExp}`
-      );
-
       const headers = new Headers(corsHeaders);
       headers.set("Content-Type", "application/vnd.apple.mpegurl");
       headers.set("Cache-Control", "private, no-store, no-cache, must-revalidate");
-      headers.append(
-        "Set-Cookie",
-        `video_session=${cookieExp}.${cookieSig}; HttpOnly; Secure; SameSite=None; Path=${lecturePrefix}; Max-Age=14400`
-      );
+      headers.set("X-Content-Type-Options", "nosniff");
+
+      if (shouldSetSessionCookie) {
+        // Issue a 3-hour scoped HttpOnly cookie for child playlists & segments in this lecture folder
+        const cookieExp = String(Math.floor(Date.now() / 1000) + 10800);
+        const cookieSig = await signHmacHex(
+          signingSecret,
+          `cookie:${lecturePrefix}:${cookieExp}`
+        );
+        headers.append(
+          "Set-Cookie",
+          `video_session=${cookieExp}.${cookieSig}; HttpOnly; Secure; SameSite=None; Path=${lecturePrefix}; Max-Age=10800`
+        );
+      }
+
+      if (isHead) {
+        await object.body.cancel().catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
 
       return new Response(object.body, { status: 200, headers });
     }
 
-    // 2. HLS Video Segments (.ts / .m4s / .key): serve from Edge Cache or verify cookie & fetch R2
-    if (key.endsWith(".ts") || key.endsWith(".m4s") || key.endsWith(".key")) {
-      const edgeCache = (
-        caches as unknown as { default?: Cache }
-      ).default;
-      const cacheKey = new Request(url.origin + url.pathname, { method: "GET" });
+    // 2. HLS Video Segments (.ts / .m4s / .mp4) & AES Keys (.key):
+    //    ALWAYS verify the scoped HttpOnly `video_session` cookie BEFORE reading Edge Cache!
+    const isMediaSegment =
+      key.endsWith(".ts") || key.endsWith(".m4s") || key.endsWith(".mp4");
+    const isDecryptionKey = key.endsWith(".key");
 
-      if (edgeCache) {
-        const cached = await edgeCache.match(cacheKey);
-        if (cached) {
-          const hitHeaders = new Headers(cached.headers);
-          corsHeaders.forEach((v, k) => hitHeaders.set(k, v));
-          return new Response(cached.body, {
-            status: cached.status,
-            headers: hitHeaders,
-          });
-        }
-      }
-
+    if (isMediaSegment || isDecryptionKey) {
       const cookieValue = parseCookie(
         request.headers.get("Cookie"),
         "video_session"
@@ -201,13 +276,57 @@ const worker = {
       const isValidCookie = await verifySessionCookie(
         cookieValue,
         lecturePrefix,
-        env.MEDIA_SIGNING_SECRET
+        signingSecret
       );
       if (!isValidCookie) {
         return new Response("Unauthorized segment request", {
           status: 403,
           headers: corsHeaders,
         });
+      }
+
+      const contentType = key.endsWith(".ts")
+        ? "video/mp2t"
+        : key.endsWith(".m4s")
+          ? "video/iso.segment"
+          : key.endsWith(".mp4")
+            ? "video/mp4"
+            : "application/octet-stream";
+
+      const clientHeaders = new Headers(corsHeaders);
+      clientHeaders.set("Content-Type", contentType);
+      // NEVER expose public Cache-Control to browsers or intermediate proxies
+      clientHeaders.set(
+        "Cache-Control",
+        "private, no-store, no-cache, must-revalidate"
+      );
+      clientHeaders.set("X-Content-Type-Options", "nosniff");
+
+      // NEVER cache decryption keys (`.key`) in Cloudflare Edge Cache
+      const edgeCache = !isDecryptionKey
+        ? (
+            globalThis as unknown as {
+              caches?: { default?: Cache };
+            }
+          ).caches?.default
+        : undefined;
+      const cacheKey = new Request(
+        `https://r2-cache.qoncepto.internal/media${rawPathname}`,
+        { method: "GET" }
+      );
+
+      if (edgeCache && !isHead) {
+        const cached = await edgeCache.match(cacheKey);
+        if (cached && cached.body) {
+          const cachedLen = cached.headers.get("Content-Length");
+          if (cachedLen) {
+            clientHeaders.set("Content-Length", cachedLen);
+          }
+          return new Response(cached.body, {
+            status: 200,
+            headers: clientHeaders,
+          });
+        }
       }
 
       const object = await env.MEDIA_BUCKET.get(key);
@@ -218,35 +337,40 @@ const worker = {
         });
       }
 
-      const contentType = key.endsWith(".ts")
-        ? "video/mp2t"
-        : key.endsWith(".m4s")
-          ? "video/iso.segment"
-          : "application/octet-stream";
-
-      const headers = new Headers(corsHeaders);
-      headers.set("Content-Type", contentType);
-      headers.set(
-        "Cache-Control",
-        `public, max-age=${SEGMENT_CACHE_TTL_SECONDS}, immutable`
-      );
       if (typeof object.size === "number") {
-        headers.set("Content-Length", String(object.size));
+        clientHeaders.set("Content-Length", String(object.size));
+      }
+
+      if (isHead) {
+        await object.body.cancel().catch(() => {});
+        return new Response(null, { status: 200, headers: clientHeaders });
       }
 
       if (edgeCache) {
         const [clientBody, cacheBody] = object.body.tee();
-        const cacheHeaders = new Headers(headers);
-        ctx.waitUntil(
-          edgeCache.put(
-            cacheKey,
-            new Response(cacheBody, { status: 200, headers: cacheHeaders })
-          )
+        // Store a clean, CORS-free, cookie-free Response inside the private internal Edge Cache
+        const cacheHeaders = new Headers();
+        cacheHeaders.set("Content-Type", contentType);
+        cacheHeaders.set(
+          "Cache-Control",
+          `public, max-age=${SEGMENT_CACHE_TTL_SECONDS}, immutable`
         );
-        return new Response(clientBody, { status: 200, headers });
+        if (typeof object.size === "number") {
+          cacheHeaders.set("Content-Length", String(object.size));
+        }
+
+        ctx.waitUntil(
+          edgeCache
+            .put(
+              cacheKey,
+              new Response(cacheBody, { status: 200, headers: cacheHeaders })
+            )
+            .catch(() => {})
+        );
+        return new Response(clientBody, { status: 200, headers: clientHeaders });
       }
 
-      return new Response(object.body, { status: 200, headers });
+      return new Response(object.body, { status: 200, headers: clientHeaders });
     }
 
     return new Response("Unsupported media resource", {

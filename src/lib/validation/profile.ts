@@ -13,6 +13,41 @@ export const fullNameSchema = z
 
 const MAX_INLINE_AVATAR_DATA_URL_LENGTH = 6000;
 
+function isAllowedSupabaseAvatarUrl(rawUrl: string): boolean {
+  if (rawUrl.length > 2048) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+
+    const configuredUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    if (configuredUrl) {
+      const expectedOrigin = new URL(configuredUrl).origin;
+      if (parsed.origin !== expectedOrigin) {
+        return false;
+      }
+    } else if (!parsed.hostname.endsWith(".supabase.co")) {
+      return false;
+    }
+
+    // Must be inside the public avatars bucket with safe path characters and optional ?v=<digits>
+    if (
+      !/^\/storage\/v1\/object\/public\/avatars\/[a-zA-Z0-9_-]+\/avatar\.(webp|jpg|jpeg|png)$/i.test(
+        parsed.pathname
+      )
+    ) {
+      return false;
+    }
+
+    if (parsed.search && !/^\?v=\d{1,16}$/.test(parsed.search)) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const avatarUrlSchema = z
   .string()
   .trim()
@@ -20,12 +55,7 @@ export const avatarUrlSchema = z
   .refine(
     (val) => {
       if (val === null || val === "") return true;
-      if (
-        /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])[^\s]+$/i.test(
-          val
-        ) &&
-        val.length <= 2048
-      ) {
+      if (isAllowedSupabaseAvatarUrl(val)) {
         return true;
       }
       if (

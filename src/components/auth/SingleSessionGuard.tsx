@@ -1,74 +1,49 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { getSessionHealthAction } from "@/app/(auth)/actions";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
-function getBrowserDeviceCookie(): string | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie
-    .split("; ")
-    .find((row) => row.startsWith("qoncepto_device_token="));
-  return match ? decodeURIComponent(match.split("=")[1] || "") : null;
-}
-
 /**
- * Real-time client-side single-device session monitor.
- * Immediately expires the local session and redirects to `/sign-in?reason=session_replaced`
- * as soon as a newer login is detected on another device or browser.
+ * Server-backed single-device session monitor.
+ * Checks session validity on tab focus / visibilitychange (no 15s polling storm)
+ * without touching the HttpOnly `qoncepto_device_token` cookie from client JS.
  */
 export function SingleSessionGuard() {
-  const router = useRouter();
+  const checkingRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
-    const supabase = createBrowserSupabaseClient();
 
     const verifySingleDeviceLock = async () => {
-      try {
-        const localDeviceToken = getBrowserDeviceCookie();
-        const {
-          data: { user },
-          error,
-        } = await supabase.auth.getUser();
+      if (checkingRef.current) return;
+      checkingRef.current = true;
 
+      try {
+        const result = await getSessionHealthAction();
         if (!mounted) return;
 
-        if (error || !user) {
-          await supabase.auth.signOut({ scope: "local" }).catch(() => {});
-          router.replace("/sign-in?reason=session_replaced");
-          router.refresh();
-          return;
-        }
+        if (result.status === "replaced" || result.status === "invalid") {
+          try {
+            const supabase = createBrowserSupabaseClient();
+            await supabase.auth.signOut({ scope: "local" });
+          } catch {
+            // Ignore local sign-out failure
+          }
 
-        const serverActiveToken =
-          typeof user.user_metadata?.active_device_token === "string"
-            ? user.user_metadata.active_device_token
-            : null;
-
-        // If the server has an active_device_token that does not match this browser's token,
-        // another device or browser has signed in with this account.
-        if (
-          serverActiveToken &&
-          (!localDeviceToken || serverActiveToken !== localDeviceToken)
-        ) {
-          document.cookie =
-            "qoncepto_device_token=; path=/; max-age=0; SameSite=Lax";
-          await supabase.auth.signOut({ scope: "local" }).catch(() => {});
-          router.replace("/sign-in?reason=session_replaced");
-          router.refresh();
+          const destination =
+            result.status === "replaced"
+              ? "/sign-in?reason=session_replaced"
+              : "/sign-in";
+          window.location.assign(destination);
         }
+        // Ignore "ok" and "transient_error" so network blips do not evict honest students
       } catch {
         // Ignore transient network errors
+      } finally {
+        checkingRef.current = false;
       }
     };
-
-    // Check every 15 seconds while tab is open, plus immediately on tab focus/visibility
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void verifySingleDeviceLock();
-      }
-    }, 15000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
@@ -81,11 +56,10 @@ export function SingleSessionGuard() {
 
     return () => {
       mounted = false;
-      clearInterval(interval);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
-  }, [router]);
+  }, []);
 
   return null;
 }

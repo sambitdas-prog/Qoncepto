@@ -1,11 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { LogOut, User, UserCircle2 } from "lucide-react";
-import { clearSingleDeviceSession } from "@/app/(auth)/actions";
 import { useOptionalStudentProfile } from "@/components/profile/StudentProfileContext";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import { performStudentSignOut } from "@/lib/auth/client-signout";
 
 interface UserMenuProps {
   studentName?: string;
@@ -25,7 +23,6 @@ export function UserMenu({
   studentName = "Student",
   avatarUrl,
 }: UserMenuProps) {
-  const router = useRouter();
   const profile = useOptionalStudentProfile();
 
   const [open, setOpen] = useState(false);
@@ -74,16 +71,8 @@ export function UserMenu({
   const handleSignOut = async () => {
     try {
       setSigningOut(true);
-      await clearSingleDeviceSession();
-      const supabase = createBrowserSupabaseClient();
-      await supabase.auth.signOut({ scope: "local" });
-      if (typeof document !== "undefined") {
-        document.cookie =
-          "qoncepto_device_token=; path=/; max-age=0; SameSite=Lax";
-      }
       setOpen(false);
-      router.push("/sign-in");
-      router.refresh();
+      await performStudentSignOut();
     } finally {
       setSigningOut(false);
     }

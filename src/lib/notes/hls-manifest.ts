@@ -1,12 +1,15 @@
 import crypto from "node:crypto";
 
-const SAFE_HLS_SEGMENT_REGEX = /^[a-zA-Z0-9._-]+\.(ts|m4s|key)$/;
+const SAFE_HLS_SEGMENT_REGEX = /^[a-zA-Z0-9._-]+\.(ts|m4s|mp4|m3u8|key)$/;
+const MIN_GATEKEEPER_SECRET_LENGTH = 32;
 
 export function isHlsManifestPath(path: string | null | undefined): boolean {
   return Boolean(path && path.trim().toLowerCase().endsWith(".m3u8"));
 }
 
-export function isSafeHlsSegmentName(segment: string | null | undefined): boolean {
+export function isSafeHlsSegmentName(
+  segment: string | null | undefined
+): boolean {
   if (!segment) return false;
   return SAFE_HLS_SEGMENT_REGEX.test(segment) && !segment.includes("..");
 }
@@ -24,9 +27,18 @@ export function resolveHlsSegmentPath(
   return `${folder}${segmentName}`;
 }
 
+function buildProxiedSegmentUrl(
+  encodedTopic: string,
+  encodedTicket: string,
+  cleanName: string
+): string {
+  return `/api/notes/video/${encodedTopic}?intent=video&ticket=${encodedTicket}&segment=${encodeURIComponent(cleanName)}`;
+}
+
 /**
- * Rewrites relative `.ts` / `.m4s` / `.key` segment references in a `.m3u8` playlist
- * so every chunk routes through Qoncepto's DRM-authenticated video endpoint.
+ * Rewrites relative `.ts` / `.m4s` / `.mp4` / `.key` segment references in a `.m3u8` playlist
+ * (including `URI="..."` attributes inside `#EXT-X-KEY` and `#EXT-X-MAP` tags)
+ * so every chunk and decryption key routes through Qoncepto's DRM-authenticated video endpoint.
  */
 export function rewriteHlsManifestSegments(
   manifestText: string,
@@ -40,14 +52,32 @@ export function rewriteHlsManifestSegments(
     .split(/\r?\n/)
     .map((line) => {
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) {
+      if (!trimmed) {
         return line;
       }
+
+      if (trimmed.startsWith("#")) {
+        // Rewrite URI="..." inside #EXT-X-KEY and #EXT-X-MAP lines
+        if (
+          trimmed.startsWith("#EXT-X-KEY:") ||
+          trimmed.startsWith("#EXT-X-MAP:")
+        ) {
+          return line.replace(/URI="([^"]+)"/i, (fullMatch, rawUri: string) => {
+            const cleanName = rawUri.split("?")[0].split("/").pop() || "";
+            if (!isSafeHlsSegmentName(cleanName)) {
+              return fullMatch;
+            }
+            return `URI="${buildProxiedSegmentUrl(encodedTopic, encodedTicket, cleanName)}"`;
+          });
+        }
+        return line;
+      }
+
       const cleanName = trimmed.split("?")[0].split("/").pop() || "";
       if (!isSafeHlsSegmentName(cleanName)) {
         return line;
       }
-      return `/api/notes/video/${encodedTopic}?intent=video&ticket=${encodedTicket}&segment=${encodeURIComponent(cleanName)}`;
+      return buildProxiedSegmentUrl(encodedTopic, encodedTicket, cleanName);
     })
     .join("\n");
 }
@@ -93,6 +123,7 @@ export function parseHlsPlaylistDurationSeconds(
 /**
  * Signs an HMAC-SHA256 token compatible with `workers/media-gatekeeper`
  * bound to a specific lecture directory prefix and expiration timestamp.
+ * Fails closed if `secret` is missing or shorter than 32 characters.
  */
 export function signMediaGatekeeperUrl(params: {
   baseUrl: string;
@@ -100,6 +131,13 @@ export function signMediaGatekeeperUrl(params: {
   ttlSeconds?: number;
   secret: string;
 }): string {
+  const trimmedSecret = params.secret?.trim() ?? "";
+  if (trimmedSecret.length < MIN_GATEKEEPER_SECRET_LENGTH) {
+    throw new Error(
+      "MEDIA_SIGNING_SECRET must be at least 32 characters to sign gatekeeper URLs."
+    );
+  }
+
   const cleanBase = params.baseUrl.replace(/\/+$/, "");
   const cleanPath = params.storagePath.replace(/^\/+/, "");
   const pathname = `/${cleanPath}`;
@@ -108,7 +146,7 @@ export function signMediaGatekeeperUrl(params: {
 
   const exp = String(Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 120));
   const token = crypto
-    .createHmac("sha256", params.secret)
+    .createHmac("sha256", trimmedSecret)
     .update(`${lecturePrefix}:${exp}`, "utf8")
     .digest("hex");
 

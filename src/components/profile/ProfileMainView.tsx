@@ -14,11 +14,10 @@ import {
   Pencil,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { clearSingleDeviceSession } from "@/app/(auth)/actions";
 import { updateStudentAvatar } from "@/app/app/profile-actions";
+import { performStudentSignOut } from "@/lib/auth/client-signout";
 import { useOverallProgress } from "@/lib/academic/progress-store";
 import { processAndUploadAvatar } from "@/lib/profile/avatar-upload";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { useStudentProfile } from "./StudentProfileContext";
 
 export function ProfileMainView() {
@@ -78,16 +77,8 @@ export function ProfileMainView() {
   const handleSignOut = async () => {
     try {
       setSigningOut(true);
-      await clearSingleDeviceSession();
-      const supabase = createBrowserSupabaseClient();
-      await supabase.auth.signOut({ scope: "local" });
-      if (typeof document !== "undefined") {
-        document.cookie =
-          "qoncepto_device_token=; path=/; max-age=0; SameSite=Lax";
-      }
       closeProfile();
-      router.push("/sign-in");
-      router.refresh();
+      await performStudentSignOut();
     } finally {
       setSigningOut(false);
     }

@@ -1,18 +1,21 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
-import { createClient } from "@supabase/supabase-js";
 import type { User } from "@supabase/supabase-js";
-import { isDisposableEmail } from "@/lib/validation/auth";
-import { parseJwtPayload, type QonceptoJwtPayload } from "@/lib/supabase/jwt";
+import {
+  DEVICE_COOKIE_NAME,
+  checkVerifiedStudentIdentity,
+  verifyUserDeviceSession,
+} from "@/lib/security/device-session";
+import type { QonceptoJwtPayload } from "@/lib/supabase/jwt";
 
 function getSupabaseEnv() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const supabaseKey =
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
+  // NEVER fall back to SUPABASE_SERVICE_ROLE_KEY in user-scoped SSR clients.
   if (!supabaseUrl || !supabaseKey) {
     throw new Error(
       "Missing Supabase environment variables. Please ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) are configured."
@@ -23,41 +26,37 @@ function getSupabaseEnv() {
 }
 
 /**
- * Cookie-aware Supabase SSR client for Server Components, Server Actions, and Route Handlers.
+ * Cookie-aware, RLS-enforced Supabase SSR client for Server Components,
+ * Server Actions, and Route Handlers.
  */
 export async function createServerSupabaseClient() {
   const { supabaseUrl, supabaseKey } = getSupabaseEnv();
+  const cookieStore = await cookies();
 
-  try {
-    const cookieStore = await cookies();
-
-    return createServerClient(supabaseUrl, supabaseKey, {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
-          } catch {
-            // Called from a Server Component where setting cookies is ignored
-            // (session refresh is handled by src/middleware.ts).
-          }
-        },
+  return createServerClient(supabaseUrl, supabaseKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
       },
-    });
-  } catch {
-    // Fallback if invoked outside a Next.js request context (e.g. CLI scripts)
-    return createClient(supabaseUrl, supabaseKey);
-  }
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) =>
+            cookieStore.set(name, value, options)
+          );
+        } catch {
+          // Called from a Server Component where mutating cookies is ignored
+          // (session refresh is handled by src/middleware.ts).
+        }
+      },
+    },
+  });
 }
 
 export type AuthenticatedStudent = {
   id: string;
   email: string;
   phone: string | null;
+  verifiedPhone: string | null;
   fullName: string;
   firstName: string;
   avatarUrl: string | null;
@@ -66,14 +65,27 @@ export type AuthenticatedStudent = {
   hasPasswordAuth: boolean;
   activeDeviceInfo: string | null;
   activeLoginAt: string | null;
+  deviceBindingHash: string;
   jwt: QonceptoJwtPayload | null;
   accessToken: string | null;
   rawUser: User;
 };
 
+export function hasVerifiedIdentity(user: User): boolean {
+  if (user.is_anonymous) {
+    return false;
+  }
+
+  const hasVerifiedEmail = Boolean(user.email && user.email_confirmed_at);
+  const hasVerifiedPhone = Boolean(user.phone && user.phone_confirmed_at);
+  return hasVerifiedEmail || hasVerifiedPhone;
+}
+
 /**
- * Cryptographically verifies the current user session against Supabase Auth via getUser()
- * and extracts the RFC 7519 JWT payload (`header.payload.signature`) from the active session.
+ * Cryptographically verifies the current user session against Supabase Auth via `getUser()`,
+ * enforces verified identity + non-disposable email, and enforces the fail-closed
+ * server-authoritative single-device session lock (`app_metadata.active_device_hash`).
+ *
  * Wrapped in React.cache() so layouts and pages share a single network round-trip per request.
  */
 export const getAuthenticatedUser = cache(
@@ -89,54 +101,36 @@ export const getAuthenticatedUser = cache(
       }
 
       const supabase = await createServerSupabaseClient();
-      const [
-        {
-          data: { user },
-          error,
-        },
-        {
-          data: { session },
-        },
-      ] = await Promise.all([
-        supabase.auth.getUser(),
-        supabase.auth.getSession(),
-      ]);
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
 
       if (error || !user) {
         return null;
       }
 
-      if (!user.email && !user.phone) {
+      const identity = checkVerifiedStudentIdentity(user);
+      if (!identity.ok) {
         return null;
       }
 
-      if (user.email && isDisposableEmail(user.email)) {
+      const rawDeviceCookie =
+        cookieStore.get(DEVICE_COOKIE_NAME)?.value || null;
+      const deviceLock = await verifyUserDeviceSession(user, rawDeviceCookie);
+      if (!deviceLock.valid) {
         return null;
       }
-
-      const activeDeviceToken =
-        typeof user.user_metadata?.active_device_token === "string"
-          ? user.user_metadata.active_device_token
-          : null;
-      const browserDeviceToken =
-        cookieStore.get("qoncepto_device_token")?.value || null;
-
-      if (
-        activeDeviceToken &&
-        (!browserDeviceToken || activeDeviceToken !== browserDeviceToken)
-      ) {
-        return null;
-      }
-
-      const accessToken = session?.access_token ?? null;
-      const jwt = parseJwtPayload(accessToken);
 
       const meta = user.user_metadata ?? {};
-      const phone =
-        user.phone ||
-        (typeof meta.phone_number === "string" ? meta.phone_number : null) ||
-        jwt?.phone ||
-        null;
+      const appMeta = user.app_metadata ?? {};
+
+      const verifiedPhone = user.phone || null;
+      const contactPhone =
+        typeof meta.phone_number === "string" && meta.phone_number.trim()
+          ? meta.phone_number.trim()
+          : null;
+      const phone = verifiedPhone || contactPhone;
 
       const fullName =
         (
@@ -160,7 +154,6 @@ export const getAuthenticatedUser = cache(
           ? meta.picture
           : null;
 
-      const appMeta = user.app_metadata ?? {};
       const providerSet = new Set<string>();
       if (typeof appMeta.provider === "string" && appMeta.provider) {
         providerSet.add(appMeta.provider);
@@ -182,16 +175,22 @@ export const getAuthenticatedUser = cache(
         authProviders.length === 0 || authProviders.includes("email");
 
       const activeDeviceInfo =
-        typeof meta.active_device_info === "string"
-          ? meta.active_device_info
-          : null;
+        (typeof appMeta.active_device_info === "string" &&
+          appMeta.active_device_info) ||
+        (typeof meta.active_device_info === "string" && meta.active_device_info) ||
+        null;
+
       const activeLoginAt =
-        typeof meta.active_login_at === "string" ? meta.active_login_at : null;
+        (typeof appMeta.active_login_at === "string" &&
+          appMeta.active_login_at) ||
+        (typeof meta.active_login_at === "string" && meta.active_login_at) ||
+        null;
 
       return {
         id: user.id,
         email: user.email ?? "",
         phone,
+        verifiedPhone,
         fullName,
         firstName,
         avatarUrl,
@@ -200,8 +199,9 @@ export const getAuthenticatedUser = cache(
         hasPasswordAuth,
         activeDeviceInfo,
         activeLoginAt,
-        jwt,
-        accessToken,
+        deviceBindingHash: deviceLock.deviceHash,
+        jwt: null,
+        accessToken: null,
         rawUser: user,
       };
     } catch {

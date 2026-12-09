@@ -1,0 +1,717 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  Scan,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import type {
+  PDFDocumentLoadingTask,
+  PDFDocumentProxy,
+  PDFPageProxy,
+  RenderTask,
+} from "pdfjs-dist/types/src/display/api";
+
+interface SecurePdfCanvasViewerProps {
+  pdfBytes: Uint8Array | null;
+  isLoading: boolean;
+  error: string | null;
+  studentWatermark: string;
+  isBookmarked: boolean;
+  onToggleBookmark: () => void;
+  isFocusMode: boolean;
+  onToggleFocusMode: () => void;
+  onReload?: () => void;
+  jumpRequest?: { page: number; seq: number } | null;
+  onActivePageChange?: (pageNumber: number) => void;
+  topSlot?: React.ReactNode;
+}
+
+interface PageMeta {
+  pageNumber: number;
+  width: number;
+  height: number;
+}
+
+const MIN_ZOOM = 0.7;
+const MAX_ZOOM = 1.75;
+const ZOOM_STEP = 0.15;
+const MAX_SHEET_WIDTH = 660;
+const PAGE_GAP_PX = 24; // matches space-y-6
+const PDF_WORKER_URL = "/pdfjs/pdf.worker.min.mjs";
+
+interface LazyPdfSheetProps {
+  pdfDoc: PDFDocumentProxy;
+  meta: PageMeta;
+  sheetWidth: number;
+  zoom: number;
+  watermarkText: string;
+  scrollRoot: HTMLDivElement | null;
+  onPageVisible: (pageNumber: number) => void;
+  registerPageRef: (pageNumber: number, el: HTMLDivElement | null) => void;
+}
+
+/**
+ * Renders a single frameless white PDF sheet onto a high-DPI HTML5 `<canvas>`
+ * directly on the soft neutral canvas, mounted lazily near the viewport for smooth
+ * mobile & desktop performance.
+ */
+function LazyPdfSheet({
+  pdfDoc,
+  meta,
+  sheetWidth,
+  zoom,
+  watermarkText,
+  scrollRoot,
+  onPageVisible,
+  registerPageRef,
+}: LazyPdfSheetProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [shouldRender, setShouldRender] = useState(meta.pageNumber <= 2);
+  const [isRendered, setIsRendered] = useState(false);
+
+  const aspectRatio = meta.height > 0 ? meta.height / meta.width : 1.414;
+  const cssWidth = Math.max(240, Math.round(sheetWidth));
+  const cssHeight = Math.round(cssWidth * aspectRatio);
+
+  // Lazy mount/unmount near viewport (640px buffer) + active page tracking
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const renderObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setShouldRender(entry.isIntersecting);
+        }
+      },
+      {
+        root: scrollRoot,
+        rootMargin: "640px 0px 640px 0px",
+        threshold: 0.01,
+      }
+    );
+
+    const activeObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+            onPageVisible(meta.pageNumber);
+          }
+        }
+      },
+      {
+        root: scrollRoot,
+        threshold: [0.4, 0.7],
+      }
+    );
+
+    renderObserver.observe(el);
+    activeObserver.observe(el);
+
+    return () => {
+      renderObserver.disconnect();
+      activeObserver.disconnect();
+    };
+  }, [meta.pageNumber, onPageVisible, scrollRoot]);
+
+  // Render crisp HiDPI PDF page onto canvas (supersampled for zoom clarity)
+  useEffect(() => {
+    if (!shouldRender) {
+      queueMicrotask(() => setIsRendered(false));
+      return;
+    }
+
+    let cancelled = false;
+    let renderTask: RenderTask | null = null;
+    let pageProxy: PDFPageProxy | null = null;
+
+    const renderPage = async () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      try {
+        pageProxy = await pdfDoc.getPage(meta.pageNumber);
+        if (cancelled) return;
+
+        const baseViewport = pageProxy.getViewport({ scale: 1 });
+        const displayScale = cssWidth / baseViewport.width;
+        const dpr = Math.min(
+          typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+          2.25
+        );
+        const zoomOversample = Math.min(Math.max(1, zoom), 1.6);
+        const viewport = pageProxy.getViewport({
+          scale: displayScale * dpr * zoomOversample,
+        });
+
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) return;
+
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = "100%";
+        canvas.style.height = "auto";
+
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+        renderTask = pageProxy.render({
+          canvasContext: context,
+          canvas,
+          viewport,
+        });
+
+        await renderTask.promise;
+
+        // Bake forensic student watermark directly into the canvas bitmap pixels
+        // so it cannot be deleted via Inspect Element and persists in screenshots.
+        if (!cancelled && watermarkText) {
+          const fontSize = Math.max(12, Math.round(canvas.width * 0.02));
+          context.save();
+          context.font = `500 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          context.fillStyle = "rgba(15, 23, 42, 0.065)";
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          const anchors = [
+            { x: canvas.width * 0.32, y: canvas.height * 0.24 },
+            { x: canvas.width * 0.64, y: canvas.height * 0.52 },
+            { x: canvas.width * 0.36, y: canvas.height * 0.78 },
+          ];
+          for (const anchor of anchors) {
+            context.save();
+            context.translate(anchor.x, anchor.y);
+            context.rotate((-14 * Math.PI) / 180);
+            context.fillText(watermarkText, 0, 0);
+            context.restore();
+          }
+          context.restore();
+        }
+
+        if (!cancelled) {
+          setIsRendered(true);
+        }
+      } catch (err) {
+        const name = (err as { name?: string })?.name;
+        if (name !== "RenderingCancelledException" && !cancelled) {
+          console.error(
+            `[SecurePdfCanvasViewer] Failed to render page ${meta.pageNumber}:`,
+            err
+          );
+        }
+      }
+    };
+
+    void renderPage();
+
+    return () => {
+      cancelled = true;
+      if (renderTask) {
+        try {
+          renderTask.cancel();
+        } catch {
+          // Ignore cancel errors
+        }
+      }
+      if (pageProxy) {
+        try {
+          pageProxy.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [pdfDoc, meta.pageNumber, cssWidth, zoom, shouldRender, watermarkText]);
+
+  return (
+    <div
+      ref={(node) => {
+        containerRef.current = node;
+        registerPageRef(meta.pageNumber, node);
+      }}
+      style={{ minHeight: `${cssHeight}px` }}
+      className="relative w-full bg-white rounded-[3px] shadow-[0_4px_24px_-4px_rgba(15,23,42,0.065),0_1px_3px_rgba(15,23,42,0.035)] ring-1 ring-slate-900/[0.04] overflow-hidden select-none"
+    >
+      {shouldRender ? (
+        <canvas
+          ref={canvasRef}
+          onContextMenu={(e) => e.preventDefault()}
+          draggable={false}
+          className={`block w-full h-auto transition-opacity duration-200 ${
+            isRendered ? "opacity-100" : "opacity-0"
+          }`}
+        />
+      ) : null}
+
+      {(!shouldRender || !isRendered) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-white">
+          <Loader2 className="h-5 w-5 animate-spin text-slate-300" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Ultra-minimalist, frameless narrow PDF.js canvas reader with a right-edge
+ * vertical floating control pill. Preserves silent DRM copy/save/print protection
+ * with zero outer frame or horizontal toolbar chrome.
+ */
+export function SecurePdfCanvasViewer({
+  pdfBytes,
+  isLoading,
+  error,
+  studentWatermark,
+  isBookmarked,
+  onToggleBookmark,
+  isFocusMode,
+  onToggleFocusMode,
+  onReload,
+  jumpRequest,
+  onActivePageChange,
+  topSlot,
+}: SecurePdfCanvasViewerProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null);
+  const pageRefsMap = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [pagesMeta, setPagesMeta] = useState<PageMeta[]>([]);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [isParsing, setIsParsing] = useState(false);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [sheetWidth, setSheetWidth] = useState(MAX_SHEET_WIDTH);
+
+  const handleScrollContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollContainerRef.current = node;
+      setScrollRootEl(node);
+    },
+    []
+  );
+
+  const registerPageRef = useCallback(
+    (pageNumber: number, el: HTMLDivElement | null) => {
+      if (el) {
+        pageRefsMap.current.set(pageNumber, el);
+      } else {
+        pageRefsMap.current.delete(pageNumber);
+      }
+    },
+    []
+  );
+
+  // Measure available canvas width (clamped to narrow 660px document sheet)
+  useEffect(() => {
+    if (!scrollRootEl) return;
+
+    const updateWidth = () => {
+      const horizontalPadding = window.innerWidth < 640 ? 32 : 80;
+      const available = Math.max(
+        260,
+        scrollRootEl.clientWidth - horizontalPadding
+      );
+      setSheetWidth(Math.min(available, MAX_SHEET_WIDTH));
+    };
+
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(scrollRootEl);
+    return () => observer.disconnect();
+  }, [scrollRootEl, isFocusMode]);
+
+  // Silently intercept Save (Ctrl/Cmd+S) and Print (Ctrl/Cmd+P)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ["s", "p"].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
+  }, []);
+
+  // Load PDF document in-memory via PDF.js (never creates a downloadable blob URL)
+  useEffect(() => {
+    if (!pdfBytes || pdfBytes.byteLength === 0) {
+      queueMicrotask(() => {
+        setPdfDoc(null);
+        setPagesMeta([]);
+        setParseError(null);
+        setCurrentPage(1);
+      });
+      return;
+    }
+
+    let cancelled = false;
+    let loadingTask: PDFDocumentLoadingTask | null = null;
+
+    const loadDocument = async () => {
+      setIsParsing(true);
+      setParseError(null);
+      setCurrentPage(1);
+
+      try {
+        const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+        if (pdfjsLib.GlobalWorkerOptions.workerSrc !== PDF_WORKER_URL) {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
+        }
+
+        const clonedData = pdfBytes.slice();
+        loadingTask = pdfjsLib.getDocument({
+          data: clonedData,
+          useSystemFonts: true,
+        });
+
+        const loadedDoc = await loadingTask.promise;
+        if (cancelled) {
+          await loadingTask.destroy().catch(() => {});
+          return;
+        }
+
+        const numPages = loadedDoc.numPages;
+        const firstPage = await loadedDoc.getPage(1);
+        const firstVp = firstPage.getViewport({ scale: 1 });
+        firstPage.cleanup();
+
+        const metas: PageMeta[] = [];
+        for (let i = 1; i <= numPages; i++) {
+          if (i === 1) {
+            metas.push({
+              pageNumber: 1,
+              width: firstVp.width,
+              height: firstVp.height,
+            });
+          } else if (numPages <= 40) {
+            const p = await loadedDoc.getPage(i);
+            const vp = p.getViewport({ scale: 1 });
+            p.cleanup();
+            metas.push({
+              pageNumber: i,
+              width: vp.width,
+              height: vp.height,
+            });
+          } else {
+            metas.push({
+              pageNumber: i,
+              width: firstVp.width,
+              height: firstVp.height,
+            });
+          }
+        }
+
+        if (cancelled) {
+          await loadingTask.destroy().catch(() => {});
+          return;
+        }
+
+        setPagesMeta(metas);
+        setPdfDoc(loadedDoc);
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error("[SecurePdfCanvasViewer] Failed to load PDF:", err);
+          setParseError(
+            "Unable to render this study PDF. Please retry or reload."
+          );
+          setPdfDoc(null);
+          setPagesMeta([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsParsing(false);
+        }
+      }
+    };
+
+    void loadDocument();
+
+    return () => {
+      cancelled = true;
+      if (loadingTask) {
+        void loadingTask.destroy().catch(() => {});
+      }
+    };
+  }, [pdfBytes]);
+
+  const totalPages = pagesMeta.length;
+
+  const totalUnscaledHeight = useMemo(() => {
+    if (pagesMeta.length === 0) return 0;
+    const sheetsSum = pagesMeta.reduce((acc, m) => {
+      const ratio = m.height > 0 ? m.height / m.width : 1.414;
+      return acc + Math.round(sheetWidth * ratio);
+    }, 0);
+    return sheetsSum + (pagesMeta.length - 1) * PAGE_GAP_PX;
+  }, [pagesMeta, sheetWidth]);
+
+  const handlePageVisible = useCallback(
+    (pageNumber: number) => {
+      setCurrentPage(pageNumber);
+      onActivePageChange?.(pageNumber);
+    },
+    [onActivePageChange]
+  );
+
+  const scrollToPage = useCallback(
+    (targetPage: number, behavior: ScrollBehavior = "smooth") => {
+      if (totalPages <= 0) return;
+      const clamped = Math.max(1, Math.min(totalPages, targetPage));
+      const el = pageRefsMap.current.get(clamped);
+      if (el) {
+        el.scrollIntoView({ behavior, block: "start" });
+        setCurrentPage(clamped);
+      }
+    },
+    [totalPages]
+  );
+
+  // Honor external topic page jumps (0ms instant navigation inside a combined Unit PDF)
+  const lastHandledJumpSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!jumpRequest || !pdfDoc || totalPages <= 0) return;
+    if (jumpRequest.seq === lastHandledJumpSeqRef.current) return;
+    lastHandledJumpSeqRef.current = jumpRequest.seq;
+
+    const frame = window.requestAnimationFrame(() => {
+      scrollToPage(jumpRequest.page, "smooth");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [jumpRequest, pdfDoc, totalPages, scrollToPage]);
+
+  const handleZoomIn = () =>
+    setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
+  const handleZoomOut = () =>
+    setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
+  const handleFitToWidth = () => setZoom(1);
+
+  const displayError = error || parseError;
+  const showLoader = isLoading || isParsing;
+
+  const pillBtnClass =
+    "pill-tip w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100/90 active:scale-95 transition-all cursor-pointer disabled:opacity-35 disabled:pointer-events-none";
+
+  return (
+    <div
+      ref={handleScrollContainerRef}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ WebkitOverflowScrolling: "touch" }}
+      className="relative flex-1 min-w-0 overflow-y-auto overflow-x-auto bg-[#F4F5F7] px-4 sm:px-10 py-8 select-none print:hidden"
+    >
+      {/* Optional locked lecture video surface (only rendered when topic has a video) */}
+      {topSlot}
+
+      {/* Center Narrow Frameless Document Stream */}
+      {showLoader ? (
+        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 text-slate-400">
+          <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
+          <p className="text-xs font-medium text-slate-500">
+            Fetching resources...
+          </p>
+        </div>
+      ) : displayError ? (
+        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="w-10 h-10 rounded-full bg-white shadow-xs ring-1 ring-slate-900/[0.06] flex items-center justify-center text-rose-500">
+            <AlertCircle className="h-5 w-5" />
+          </div>
+          <p className="text-sm font-semibold text-slate-800 max-w-sm">
+            {displayError}
+          </p>
+          {onReload && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer"
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      ) : pdfDoc && pagesMeta.length > 0 ? (
+        <div
+          style={{
+            minHeight:
+              totalUnscaledHeight > 0
+                ? `${Math.ceil(totalUnscaledHeight * zoom)}px`
+                : undefined,
+          }}
+          className="w-full pb-12"
+        >
+          <div
+            style={{
+              transform: zoom === 1 ? undefined : `scale(${zoom})`,
+              transformOrigin: "top center",
+            }}
+            className="max-w-[660px] w-full mx-auto space-y-6 transition-transform duration-150 ease-out"
+          >
+            {pagesMeta.map((meta) => (
+              <LazyPdfSheet
+                key={meta.pageNumber}
+                pdfDoc={pdfDoc}
+                meta={meta}
+                sheetWidth={sheetWidth}
+                zoom={zoom}
+                watermarkText={studentWatermark}
+                scrollRoot={scrollRootEl}
+                onPageVisible={handlePageVisible}
+                registerPageRef={registerPageRef}
+              />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex items-center justify-center text-xs font-medium text-slate-400">
+          Select a topic to start reading.
+        </div>
+      )}
+
+      {/* Right Vertical Floating Control Pill */}
+      <aside
+        aria-label="Reader controls"
+        className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)]"
+      >
+        {/* 1. Reader Actions */}
+        <button
+          type="button"
+          onClick={onReload}
+          disabled={!onReload || showLoader}
+          aria-label="Reload PDF"
+          data-tip="Reload PDF"
+          className={pillBtnClass}
+        >
+          <RotateCw
+            className={`h-4 w-4 ${showLoader ? "animate-spin text-brand-600" : ""}`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleBookmark}
+          aria-label={isBookmarked ? "Remove bookmark" : "Bookmark topic"}
+          data-tip={isBookmarked ? "Bookmarked" : "Bookmark topic"}
+          className={`${pillBtnClass} ${
+            isBookmarked
+              ? "text-amber-500 hover:text-amber-600 bg-amber-50/70"
+              : ""
+          }`}
+        >
+          <Bookmark
+            className={`h-4 w-4 ${isBookmarked ? "fill-amber-500" : ""}`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleFocusMode}
+          aria-label={isFocusMode ? "Exit focus mode" : "Focus mode"}
+          data-tip={isFocusMode ? "Exit focus mode" : "Focus mode"}
+          className={`${pillBtnClass} ${
+            isFocusMode ? "text-brand-600 bg-indigo-50/80" : ""
+          }`}
+        >
+          {isFocusMode ? (
+            <Minimize2 className="h-4 w-4" />
+          ) : (
+            <Maximize2 className="h-4 w-4" />
+          )}
+        </button>
+
+        {/* Hairline Divider */}
+        <div className="w-5 h-px bg-slate-200/85 my-0.5" />
+
+        {/* 2. Pagination */}
+        <button
+          type="button"
+          onClick={() => scrollToPage(currentPage - 1)}
+          disabled={!pdfDoc || currentPage <= 1}
+          aria-label="Previous page"
+          data-tip="Previous page"
+          className={pillBtnClass}
+        >
+          <ChevronUp className="h-4 w-4" />
+        </button>
+
+        <div
+          aria-label={`Page ${totalPages > 0 ? currentPage : 0} of ${totalPages}`}
+          className="flex flex-col items-center justify-center py-0.5 font-mono text-[10px] leading-none tabular-nums select-none"
+        >
+          <span className="font-semibold text-slate-800">
+            {totalPages > 0 ? currentPage : "–"}
+          </span>
+          <span className="w-3 h-px bg-slate-200 my-1" />
+          <span className="text-slate-400">
+            {totalPages > 0 ? totalPages : "–"}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => scrollToPage(currentPage + 1)}
+          disabled={!pdfDoc || currentPage >= totalPages}
+          aria-label="Next page"
+          data-tip="Next page"
+          className={pillBtnClass}
+        >
+          <ChevronDown className="h-4 w-4" />
+        </button>
+
+        {/* Hairline Divider */}
+        <div className="w-5 h-px bg-slate-200/85 my-0.5" />
+
+        {/* 3. Zoom Controls */}
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          disabled={!pdfDoc || zoom >= MAX_ZOOM}
+          aria-label="Zoom in"
+          data-tip="Zoom in"
+          className={pillBtnClass}
+        >
+          <ZoomIn className="h-4 w-4" />
+        </button>
+
+        <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums py-0.5 select-none">
+          {Math.round(zoom * 100)}%
+        </span>
+
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          disabled={!pdfDoc || zoom <= MIN_ZOOM}
+          aria-label="Zoom out"
+          data-tip="Zoom out"
+          className={pillBtnClass}
+        >
+          <ZoomOut className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleFitToWidth}
+          disabled={!pdfDoc || zoom === 1}
+          aria-label="Fit to width"
+          data-tip="Fit to width"
+          className={pillBtnClass}
+        >
+          <Scan className="h-4 w-4" />
+        </button>
+      </aside>
+    </div>
+  );
+}

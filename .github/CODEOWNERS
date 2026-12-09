@@ -1,0 +1,32 @@
+# Qoncepto Code Ownership
+# After creating teams in your GitHub Organization (e.g., @<org>/core-engineering and @<org>/security-owners),
+# replace @sambitdas-prog with the corresponding team handles.
+
+# Default owner for all files
+* @sambitdas-prog
+
+# Security-critical infrastructure, CI/CD, and governance
+/.github/ @sambitdas-prog
+/.gitleaks.toml @sambitdas-prog
+/package.json @sambitdas-prog
+/package-lock.json @sambitdas-prog
+/next.config.ts @sambitdas-prog
+/wrangler.jsonc @sambitdas-prog
+
+# Authentication, middleware, authorization, and security primitives
+/src/middleware.ts @sambitdas-prog
+/src/lib/auth/ @sambitdas-prog
+/src/lib/security/ @sambitdas-prog
+/src/lib/dal/ @sambitdas-prog
+/src/lib/supabase/ @sambitdas-prog
+/src/app/(auth)/ @sambitdas-prog
+/src/app/auth/ @sambitdas-prog
+
+# Database schema & Row-Level Security (RLS) migrations
+/supabase/migrations/ @sambitdas-prog
+
+# DRM, media signing, and Cloudflare Edge Workers
+/src/lib/notes/drm-ticket.ts @sambitdas-prog
+/src/lib/notes/hls-manifest.ts @sambitdas-prog
+/src/lib/notes/r2-storage.ts @sambitdas-prog
+/workers/ @sambitdas-prog

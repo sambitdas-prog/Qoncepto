@@ -1,0 +1,13 @@
+title = "Qoncepto Gitleaks Configuration"
+
+[extend]
+# Inherit Gitleaks' comprehensive default secret-detection rules
+useDefault = true
+
+[allowlist]
+description = "Allow safe non-secret templates and lockfiles"
+paths = [
+  '''^\.env\.example$''',
+  '''^package-lock\.json$''',
+  '''^public/pdfjs/.*$''',
+]

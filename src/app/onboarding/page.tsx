@@ -6,6 +6,7 @@ import StudentOnboarding from "@/components/auth/StudentOnboarding";
 import { verifyEmailSecurityOnServer } from "@/app/(auth)/actions";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { NO_INDEX_ROBOTS } from "@/lib/seo/config";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import {
   createServerSupabaseClient,
   getAuthenticatedUser,
@@ -36,8 +37,10 @@ export default async function OnboardingPage() {
     );
   }
 
-  // Ensure base profile exists in Supabase for the verified student
-  await supabase
+  // Ensure base profile exists in Supabase for the verified student via server-only admin client
+  // (direct `authenticated` INSERT/UPDATE on `profiles` is revoked by zero-trust RLS).
+  const writeClient = createAdminSupabaseClient() ?? supabase;
+  await writeClient
     .from("profiles")
     .upsert(
       {

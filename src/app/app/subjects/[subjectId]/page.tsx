@@ -5,6 +5,8 @@ import {
   getAuthenticatedUser,
 } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
+import { getVideoCountsByUnitIds } from "@/lib/dal/content-access";
+import { isValidUuidLike } from "@/lib/security/crypto-edge";
 import { FloatingNavMenu } from "@/components/notes/FloatingNavMenu";
 import { SubjectHeader } from "@/components/subject/SubjectHeader";
 import { SubjectHero } from "@/components/subject/SubjectHero";
@@ -45,6 +47,9 @@ export default async function SubjectPage({ params }: PageProps) {
   }
 
   const { subjectId } = await params;
+  if (!isValidUuidLike(subjectId)) {
+    notFound();
+  }
   const [supabase, context] = await Promise.all([
     createServerSupabaseClient(),
     getStudentAcademicContext(user.id),
@@ -107,6 +112,11 @@ export default async function SubjectPage({ params }: PageProps) {
   const noteUnits = noteUnitsRes.data ?? [];
   const totalUnits = noteUnits.length;
 
+  const videoSummary =
+    totalUnits > 0
+      ? await getVideoCountsByUnitIds(noteUnits, subject.code)
+      : { countsByUnit: {}, totalVideos: 0, unitsWithVideos: 0 };
+
   const studentName = user.fullName;
 
   return (
@@ -155,6 +165,8 @@ export default async function SubjectPage({ params }: PageProps) {
         <SubjectWorkspaceGrid
           subjectId={subject.id}
           unitsCount={totalUnits}
+          videoLecturesCount={videoSummary.totalVideos}
+          unitsWithVideosCount={videoSummary.unitsWithVideos}
         />
       </div>
       </main>

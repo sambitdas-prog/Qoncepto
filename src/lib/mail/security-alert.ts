@@ -127,7 +127,7 @@ export function buildSessionReplacedEmailHtml(
 
               <!-- Unauthorized Activity Warning & Action -->
               <p style="margin: 0 0 20px 0; font-size: 12px; color: #64748b; line-height: 1.6;">
-                <strong style="color: #0f172a;">Wasn’t you?</strong> Someone else may know your password. Please <a href="${cleanSiteUrl}/reset-password" style="color: #0f172a; font-weight: 700; text-decoration: underline;">reset your password immediately</a> to terminate any unauthorized session and secure your workspace.
+                <strong style="color: #0f172a;">Wasn’t you?</strong> Someone else may know your password. Please <a href="${cleanSiteUrl}/sign-in" style="color: #0f172a; font-weight: 700; text-decoration: underline;">reset your password immediately</a> from the sign-in page to terminate any unauthorized session and secure your workspace.
               </p>
 
               <!-- Courtesy Sign-off (Personal touch) -->

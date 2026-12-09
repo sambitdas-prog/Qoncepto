@@ -1,7 +1,6 @@
-export type LegacyNoteBlock = {
-  heading?: string;
-  body?: string;
-  exam_tip?: string;
+export type VideoChapter = {
+  time_seconds: number;
+  title: string;
 };
 
 export type NoteUnit = {
@@ -10,7 +9,7 @@ export type NoteUnit = {
   title: string;
   syllabus_text: string | null;
   important_topics: string[] | null;
-  notes?: LegacyNoteBlock[];
+  thumbnail_url?: string | null;
 };
 
 export type Topic = {
@@ -21,10 +20,12 @@ export type Topic = {
   summary: string | null;
   is_important: boolean;
   sort_order: number;
-  pdf_storage_bucket?: string | null;
-  pdf_storage_path?: string | null;
-  pdf_page_count?: number | null;
-  pdf_size_bytes?: number | null;
-  video_storage_path?: string | null;
-  is_pdf_downloadable?: boolean;
+  start_page?: number | null;
+  has_video?: boolean;
+  video_title?: string | null;
+  video_description?: string | null;
+  video_thumbnail_url?: string | null;
+  video_chapters?: VideoChapter[];
+  video_duration_seconds?: number | null;
+  teacher_name?: string | null;
 };

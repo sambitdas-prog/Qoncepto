@@ -10,7 +10,7 @@ import {
   TrendingUp,
   Sigma,
   ArrowRight,
-  Download,
+  ShieldCheck,
   Lock,
   Clock,
   Sparkles,
@@ -21,6 +21,8 @@ import { useSubjectProgress } from "@/lib/academic/progress-store";
 type SubjectWorkspaceGridProps = {
   subjectId: string;
   unitsCount: number;
+  videoLecturesCount?: number;
+  unitsWithVideosCount?: number;
 };
 
 type FilterCategory = "all" | "notes" | "exams";
@@ -28,6 +30,8 @@ type FilterCategory = "all" | "notes" | "exams";
 export function SubjectWorkspaceGrid({
   subjectId,
   unitsCount,
+  videoLecturesCount = 0,
+  unitsWithVideosCount = 0,
 }: SubjectWorkspaceGridProps) {
   const [filter, setFilter] = useState<FilterCategory>("all");
 
@@ -36,6 +40,7 @@ export function SubjectWorkspaceGrid({
 
   const completedUnitsCount = Math.min(unitsCount, progress.completedUnits.length);
   const notesAvailable = unitsCount > 0;
+  const videosSectionAvailable = unitsCount > 0 || videoLecturesCount > 0;
   const notesProgressPercent =
     unitsCount > 0 ? Math.round((completedUnitsCount / unitsCount) * 100) : 0;
 
@@ -126,8 +131,8 @@ export function SubjectWorkspaceGrid({
               {/* Feature Meta Tags */}
               <div className="flex flex-wrap gap-2 mt-4">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
-                  <Download className="h-3 w-3 text-slate-400" />
-                  PDF Downloads
+                  <ShieldCheck className="h-3 w-3 text-emerald-500" />
+                  Protected In-App Reader
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
                   <Sparkles className="h-3 w-3 text-indigo-500" />
@@ -181,7 +186,7 @@ export function SubjectWorkspaceGrid({
         )}
 
         {/* ======================================================== */}
-        {/* CARD 2: Video Lectures (Clean Coming Soon - No Fake Bar) */}
+        {/* CARD 2: Video Lectures (Active Protected Video Track)    */}
         {/* ======================================================== */}
         {(filter === "all" || filter === "notes") && (
           <div className="group relative rounded-3xl bg-white p-6 border border-slate-200/80 shadow-[0_10px_28px_-4px_rgba(24,24,41,0.06)] hover:shadow-[0_16px_36px_-6px_rgba(24,24,41,0.12)] transition-all flex flex-col justify-between overflow-hidden">
@@ -192,9 +197,12 @@ export function SubjectWorkspaceGrid({
                 <div className="w-12 h-12 rounded-2xl bg-violet-50 text-violet-600 flex items-center justify-center shadow-xs">
                   <Video className="h-6 w-6" />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1">
-                  <Clock className="h-3 w-3 text-amber-600" />
-                  Coming Soon
+                <span className="px-3 py-1 rounded-full bg-violet-50 text-violet-700 text-xs font-bold">
+                  {videoLecturesCount > 0
+                    ? `${videoLecturesCount} ${videoLecturesCount === 1 ? "Lecture" : "Lectures"} Available`
+                    : videosSectionAvailable
+                      ? `${unitsCount} ${unitsCount === 1 ? "Unit" : "Units"} Mapped`
+                      : "Drafting Track"}
                 </span>
               </div>
 
@@ -208,36 +216,52 @@ export function SubjectWorkspaceGrid({
 
               <div className="flex flex-wrap gap-2 mt-4">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
-                  Conceptual
+                  <ShieldCheck className="h-3 w-3 text-emerald-500" />
+                  Protected HD Stream
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
+                  <Sparkles className="h-3 w-3 text-violet-500" />
                   Topic Wise
                 </span>
               </div>
 
-              {/* Clean Status Box instead of fake bar */}
+              {/* Real Subject-Scoped Media Track Status */}
               <div className="mt-6 p-3 rounded-2xl bg-slate-50 border border-slate-100">
                 <span className="text-[11px] font-bold text-slate-400 block uppercase tracking-wider">
                   Course Media Track
                 </span>
                 <span className="text-xs font-semibold text-slate-700 mt-0.5 block">
-                  36 Lectures in syllabus catalog
+                  {videoLecturesCount > 0
+                    ? `${videoLecturesCount} ${videoLecturesCount === 1 ? "Lecture" : "Lectures"} ready across ${unitsWithVideosCount} of ${unitsCount} ${unitsCount === 1 ? "unit" : "units"}`
+                    : videosSectionAvailable
+                      ? `Topic-wise lectures organized across ${unitsCount} ${unitsCount === 1 ? "unit" : "units"}`
+                      : "Lectures being prepared for this subject"}
                 </span>
               </div>
             </div>
 
             <div className="mt-6 pt-4 flex items-center justify-between border-t border-slate-100">
-              <span className="text-xs text-slate-400 font-medium">
-                Video player integration
+              <span className="text-xs text-violet-600 font-semibold truncate max-w-[155px]">
+                {videoLecturesCount > 0 ? "Ready to Watch" : "Syllabus track ready"}
               </span>
-              <button
-                disabled
-                type="button"
-                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 text-slate-400 text-xs font-semibold cursor-not-allowed"
-              >
-                <Lock className="h-3 w-3 text-slate-400" />
-                <span>Coming Soon</span>
-              </button>
+              {videosSectionAvailable ? (
+                <Link
+                  href={`/app/subjects/${subjectId}/videos`}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-all active:scale-95"
+                >
+                  <span>Watch Lectures</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              ) : (
+                <button
+                  disabled
+                  type="button"
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 text-slate-400 text-xs font-semibold cursor-not-allowed"
+                >
+                  <Lock className="h-3 w-3 text-slate-400" />
+                  <span>Coming Soon</span>
+                </button>
+              )}
             </div>
           </div>
         )}

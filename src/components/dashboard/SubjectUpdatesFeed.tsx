@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   Clock,
   PlayCircle,
-  Download,
   Eye,
   ExternalLink,
   Inbox,
@@ -35,8 +34,8 @@ const TYPE_CONFIG = {
     accentBorder: "#F6C844",
     badgeBg: "bg-[#F6C844] text-slate-950",
     btnColor: "text-amber-800",
-    icon: Download,
-    btnLabel: "Download",
+    icon: Eye,
+    btnLabel: "View",
   },
   syllabus: {
     label: "Syllabus",

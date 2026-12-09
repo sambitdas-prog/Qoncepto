@@ -1,0 +1,101 @@
+name: Security Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly Monday at 03:00 UTC to catch newly disclosed CVEs
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+# Least-privilege default
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks OSS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install open-source Gitleaks CLI
+        env:
+          GITLEAKS_VERSION: "8.24.2"
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm -f gitleaks.tar.gz
+          gitleaks version
+
+      - name: Scan repository for leaked secrets
+        run: gitleaks detect --source . --config .gitleaks.toml --redact --verbose
+
+  dependency-audit:
+    name: Dependency Vulnerability Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Audit production dependencies (High & Critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  repo-security-hygiene:
+    name: Env & Secret Boundary Guardrails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Ensure no secret env files are tracked in git
+        run: |
+          TRACKED_ENVS=$(git ls-files | grep -E '(^|/)\.env($|\.(?!example$))|(^|/)\.dev\.vars($|\.)' || true)
+          if [ -n "$TRACKED_ENVS" ]; then
+            echo "::error::Secret environment file tracked in git:"
+            echo "$TRACKED_ENVS"
+            exit 1
+          fi
+          echo "OK: No secret environment files are tracked."
+
+      - name: Ensure server-only secrets are never exposed as NEXT_PUBLIC_
+        run: |
+          EXPOSED=$(grep -rnE 'NEXT_PUBLIC_(SUPABASE_SERVICE_ROLE_KEY|DRM_SIGNING_SECRET|MEDIA_SIGNING_SECRET|R2_SECRET_ACCESS_KEY|BREVO_API_KEY|RESEND_API_KEY)' src/ workers/ || true)
+          if [ -n "$EXPOSED" ]; then
+            echo "::error::Server-only secret referenced with NEXT_PUBLIC_ prefix:"
+            echo "$EXPOSED"
+            exit 1
+          fi
+          echo "OK: No server-only secrets prefixed with NEXT_PUBLIC_."

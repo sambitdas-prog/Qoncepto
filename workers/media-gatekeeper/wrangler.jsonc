@@ -12,6 +12,6 @@
     }
   ],
   "vars": {
-    "ALLOWED_ORIGIN": "https://qoncepto.examnest-enginneringschool.workers.dev"
+    "ALLOWED_ORIGIN": "https://qoncepto.com,https://www.qoncepto.com,https://studio.qoncepto.com,http://localhost:3001"
   }
 }

@@ -1,23 +1,31 @@
 "use server";
 
-import { cookies } from "next/headers";
-import { createServerSupabaseClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import {
+  authorizeStudentTopicAccess,
+  authorizeStudentUnitAccess,
+} from "@/lib/dal/content-access";
 import {
   createDrmStreamTicket,
+  deriveTicketAesKeyHex,
   type DrmMediaIntent,
 } from "@/lib/notes/drm-ticket";
 import {
   isHlsManifestPath,
   signMediaGatekeeperUrl,
 } from "@/lib/notes/hls-manifest";
+import { validateTopicVideoStoragePath } from "@/lib/notes/r2-storage";
 
 /**
- * Mints a short-lived, device-bound DRM ticket for viewing/downloading a Topic PDF,
- * or authorizing a Topic Video stream (HLS Gatekeeper Worker or Next.js DRM proxy).
+ * Mints a short-lived, device-bound DRM ticket for authorizing a Topic Video stream.
+ * (Study notes PDFs are authorized exclusively per Chapter/Unit via `issueUnitDrmTicket`.)
  */
 export async function issueTopicDrmTicket(
   topicId: string,
-  intent: DrmMediaIntent
+  intent: DrmMediaIntent,
+  scope?: {
+    subjectId?: string;
+    unitId?: string;
+  }
 ): Promise<{
   ok: boolean;
   url?: string;
@@ -29,93 +37,139 @@ export async function issueTopicDrmTicket(
     return { ok: false, error: "Invalid topic ID." };
   }
 
-  const user = await getAuthenticatedUser();
-  if (!user) {
+  if (intent !== "video") {
     return {
       ok: false,
-      error: "Your session has expired. Please sign in again.",
+      error: "Downloading study notes is permanently disabled on Qoncepto.",
     };
   }
 
-  const cookieStore = await cookies();
-  const browserDeviceToken =
-    cookieStore.get("qoncepto_device_token")?.value || "";
-  const activeDeviceToken =
-    typeof user.rawUser.user_metadata?.active_device_token === "string"
-      ? user.rawUser.user_metadata.active_device_token
-      : "";
-
-  // Enforce single-device session lock before issuing any media ticket
-  if (
-    activeDeviceToken &&
-    (!browserDeviceToken || activeDeviceToken !== browserDeviceToken)
-  ) {
-    return {
-      ok: false,
-      error:
-        "Session expired: Your account is signed in on another device or browser.",
-    };
+  const auth = await authorizeStudentTopicAccess({
+    topicId,
+    intent,
+    expectedSubjectId: scope?.subjectId,
+    expectedUnitId: scope?.unitId,
+  });
+  if (!auth.ok) {
+    return { ok: false, error: auth.error };
   }
 
-  const effectiveDeviceToken =
-    browserDeviceToken || activeDeviceToken || "session-bound";
-
-  let isHls = false;
-  if (intent === "video") {
-    const supabase = await createServerSupabaseClient();
-    const { data: topicRow } = await supabase
-      .from("subject_note_topics")
-      .select("video_storage_path")
-      .eq("id", topicId)
-      .eq("is_active", true)
-      .maybeSingle();
-
-    const videoPath = topicRow?.video_storage_path as string | null | undefined;
-    isHls = isHlsManifestPath(videoPath);
-
-    const gatekeeperBase = process.env.MEDIA_GATEKEEPER_URL?.trim();
-    const gatekeeperSecret =
-      process.env.MEDIA_SIGNING_SECRET?.trim() ||
-      process.env.DRM_SIGNING_SECRET?.trim() ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-
-    if (isHls && videoPath && gatekeeperBase && gatekeeperSecret) {
-      const signedUrl = signMediaGatekeeperUrl({
-        baseUrl: gatekeeperBase,
-        storagePath: videoPath,
-        ttlSeconds: 120,
-        secret: gatekeeperSecret,
-      });
-
+  const videoPath = auth.topic.video_storage_path;
+  if (videoPath) {
+    const pathCheck = validateTopicVideoStoragePath({
+      storagePath: videoPath,
+      subjectCode: auth.subject.code,
+      unitNumber: auth.unit.unit_number,
+    });
+    if (!pathCheck.valid) {
       return {
-        ok: true,
-        url: signedUrl,
-        isHls: true,
+        ok: false,
+        error:
+          pathCheck.reason ||
+          "Video path does not belong to this subject's video folder.",
       };
     }
   }
+  const isHls = isHlsManifestPath(videoPath);
 
-  const ticket = createDrmStreamTicket({
-    userId: user.id,
-    deviceToken: effectiveDeviceToken,
-    topicId,
-    intent,
-    ttlSeconds: intent === "video" ? 14400 : 60,
-  });
+  const gatekeeperBase = process.env.MEDIA_GATEKEEPER_URL?.trim();
+  const gatekeeperSecret = process.env.MEDIA_SIGNING_SECRET?.trim();
 
-  const endpointBase =
-    intent === "video"
-      ? `/api/notes/video/${encodeURIComponent(topicId)}`
-      : `/api/notes/pdf/${encodeURIComponent(topicId)}`;
+  if (
+    isHls &&
+    videoPath &&
+    gatekeeperBase &&
+    gatekeeperSecret &&
+    gatekeeperSecret.length >= 32
+  ) {
+    const signedUrl = signMediaGatekeeperUrl({
+      baseUrl: gatekeeperBase,
+      storagePath: videoPath,
+      ttlSeconds: 120,
+      secret: gatekeeperSecret,
+    });
 
-  const url = `${endpointBase}?intent=${encodeURIComponent(
-    intent
-  )}&ticket=${encodeURIComponent(ticket)}`;
+    return {
+      ok: true,
+      url: signedUrl,
+      isHls: true,
+    };
+  }
+
+  let ticket: string;
+  try {
+    ticket = createDrmStreamTicket({
+      userId: auth.user.id,
+      deviceToken: auth.user.deviceBindingHash,
+      topicId: auth.topic.id,
+      intent: "video",
+      ttlSeconds: 10800,
+    });
+  } catch {
+    return {
+      ok: false,
+      error: "DRM media service is temporarily unavailable.",
+    };
+  }
+
+  const url = `/api/notes/video/${encodeURIComponent(
+    auth.topic.id
+  )}?intent=video&ticket=${encodeURIComponent(ticket)}`;
 
   return {
     ok: true,
     url,
     ticket,
     isHls,
+  };
+}
+
+/**
+ * Mints a short-lived, single-use, device-bound DRM ticket for streaming a single
+ * combined Unit/Chapter PDF into the frameless PDF.js reader.
+ */
+export async function issueUnitDrmTicket(unitId: string): Promise<{
+  ok: boolean;
+  url?: string;
+  ticket?: string;
+  decryptionKey?: string;
+  error?: string;
+}> {
+  if (!unitId) {
+    return { ok: false, error: "Invalid unit ID." };
+  }
+
+  const auth = await authorizeStudentUnitAccess({ unitId });
+  if (!auth.ok) {
+    return { ok: false, error: auth.error };
+  }
+
+  let ticket: string;
+  let decryptionKey: string;
+  try {
+    ticket = createDrmStreamTicket({
+      userId: auth.user.id,
+      deviceToken: auth.user.deviceBindingHash,
+      topicId: auth.unit.id,
+      intent: "unit_view",
+      ttlSeconds: 60,
+    });
+    decryptionKey = deriveTicketAesKeyHex(ticket);
+  } catch {
+    return {
+      ok: false,
+      error: "DRM media service is temporarily unavailable.",
+    };
+  }
+
+  const url = `/api/notes/unit-pdf/${encodeURIComponent(
+    auth.unit.id
+  )}?intent=unit_view&ticket=${encodeURIComponent(ticket)}`;
+
+  return {
+    ok: true,
+    url,
+    ticket,
+    decryptionKey,
   };
 }
