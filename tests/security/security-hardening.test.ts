@@ -8,6 +8,7 @@ import {
 } from "@/lib/security/crypto-edge";
 import {
   checkVerifiedStudentIdentity,
+  isSupabaseSessionCookieName,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import {
@@ -175,6 +176,26 @@ describe("Identity Verification & Tamper-Proof Single-Device Lock (device-sessio
 
     const wrongUser = await verifySignedCooldownActive(cooldown, TEST_TOPIC_ID);
     expect(wrongUser.active).toBe(false);
+  });
+
+  it("matches Supabase auth session cookies while excluding PKCE code-verifier cookies", () => {
+    expect(isSupabaseSessionCookieName("sb-hkgpbrkchtpjedrjbcwe-auth-token")).toBe(true);
+    expect(isSupabaseSessionCookieName("sb-hkgpbrkchtpjedrjbcwe-auth-token.0")).toBe(true);
+    expect(isSupabaseSessionCookieName("sb-hkgpbrkchtpjedrjbcwe-auth-token.1")).toBe(true);
+
+    // PKCE verifier cookies MUST NOT be treated as active auth session cookies
+    expect(
+      isSupabaseSessionCookieName("sb-hkgpbrkchtpjedrjbcwe-auth-token-code-verifier")
+    ).toBe(false);
+    expect(
+      isSupabaseSessionCookieName("sb-hkgpbrkchtpjedrjbcwe-auth-token-flows-code-verifier")
+    ).toBe(false);
+    expect(
+      isSupabaseSessionCookieName(
+        "sb-hkgpbrkchtpjedrjbcwe-auth-token-flow-faaf910f1b2199e6a4fcddfeccd11a86-code-verifier"
+      )
+    ).toBe(false);
+    expect(isSupabaseSessionCookieName("qoncepto_device_token")).toBe(false);
   });
 });
 

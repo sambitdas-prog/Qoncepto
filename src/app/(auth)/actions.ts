@@ -7,6 +7,7 @@ import {
   RECOVERY_FLOW_COOKIE_NAME,
   RECOVERY_GRANT_COOKIE_NAME,
   checkVerifiedStudentIdentity,
+  isSupabaseSessionCookieName,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import {
@@ -102,6 +103,25 @@ function setCachedDomainResult(domain: string, result: EmailSecurityResult) {
 }
 
 async function resolveRequestOrigin(): Promise<string> {
+  // In local development, prefer the actual localhost/127.0.0.1 request host so
+  // PKCE cookies and auth callbacks stay on the same origin instead of jumping to
+  // NEXT_PUBLIC_SITE_URL. In production, prefer configured NEXT_PUBLIC_SITE_URL
+  // first to prevent Host-header spoofing.
+  if (process.env.NODE_ENV !== "production") {
+    try {
+      const hdrs = await headers();
+      const rawHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+      if (rawHost && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost.trim())) {
+        const host = rawHost.trim();
+        if (host.startsWith("localhost") || host.startsWith("127.0.0.1")) {
+          return `http://${host}`;
+        }
+      }
+    } catch {
+      // Fall through to configured site URL
+    }
+  }
+
   const configured =
     process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
     process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -846,9 +866,8 @@ export async function resendSignUpOtpAction(
 }
 
 /**
- * Server Action to send a Password Recovery link that always routes through
- * `/auth/callback?next=/reset-password&type=recovery` so HttpOnly recovery grants
- * and single-device locks are minted server-side.
+ * Server Action to send a Password Recovery email (delivering both the 6-digit
+ * recovery OTP `{{ .Token }}` and a fallback `/auth/callback` redirect URL).
  */
 export async function requestPasswordResetAction(
   rawEmail: string
@@ -885,6 +904,88 @@ export async function requestPasswordResetAction(
   if (error) {
     return { ok: false, error: error.message };
   }
+
+  return { ok: true };
+}
+
+/**
+ * Authoritative Server Action for 6-digit Password Recovery OTP verification.
+ * Works across any device/browser without PKCE cookie coupling and is immune
+ * to email security scanners prefetching clickable links.
+ * Stamps the single-device session lock and mints an HttpOnly HMAC-signed
+ * `qoncepto_recovery_grant` cookie before transitioning to `/reset-password`.
+ */
+export async function verifyPasswordRecoveryOtpAction(input: {
+  email: string;
+  token: string;
+  deviceInfo?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const parsedOtp = otpVerifySchema.safeParse({
+    identifier: input.email,
+    token: input.token,
+  });
+  if (!parsedOtp.success) {
+    return {
+      ok: false,
+      error:
+        parsedOtp.error.issues[0]?.message ||
+        "Please enter the complete 6-digit recovery code.",
+    };
+  }
+
+  const parsedEmail = emailSchema.safeParse(input.email);
+  if (!parsedEmail.success) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+
+  const emailSecurity = await verifyEmailSecurityOnServer(parsedEmail.data);
+  if (!emailSecurity.allowed) {
+    return {
+      ok: false,
+      error:
+        emailSecurity.reason ||
+        "Temporary or disposable email services are strictly blocked.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: parsedEmail.data,
+    token: parsedOtp.data.token,
+    type: "recovery",
+  });
+
+  if (error || !data.user) {
+    return {
+      ok: false,
+      error:
+        error?.message ||
+        "Invalid or expired 6-digit recovery code. Please request a fresh code.",
+    };
+  }
+
+  const identity = checkVerifiedStudentIdentity(data.user);
+  if (!identity.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: "Account email is not eligible for password recovery.",
+    };
+  }
+
+  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  if (!reg.ok) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return {
+      ok: false,
+      error: reg.error || "Unable to initialize secure recovery session.",
+    };
+  }
+
+  const cookieStore = await cookies();
+  const grantToken = await createRecoveryGrantToken(data.user.id);
+  applyRecoveryGrantCookie(cookieStore, grantToken);
+  cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
 
   return { ok: true };
 }
@@ -1190,7 +1291,7 @@ export async function signOutStudentAction(): Promise<{ ok: boolean }> {
     clearRecoveryGrantCookie(cookieStore);
     cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
     for (const c of cookieStore.getAll()) {
-      if (c.name.startsWith("sb-")) {
+      if (isSupabaseSessionCookieName(c.name)) {
         cookieStore.delete(c.name);
       }
     }

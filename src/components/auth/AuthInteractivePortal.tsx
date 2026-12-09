@@ -16,6 +16,7 @@ import {
   resendSignUpOtpAction,
   signInWithEmailPasswordAction,
   signUpWithEmailPasswordAction,
+  verifyPasswordRecoveryOtpAction,
   verifySignUpOtpAction,
 } from "@/app/(auth)/actions";
 import {
@@ -84,6 +85,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   const isSignIn = mode === "sign-in";
 
   const [step, setStep] = useState<"form" | "otp">("form");
+  const [otpPurpose, setOtpPurpose] = useState<"signup" | "recovery">("signup");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -239,6 +241,8 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         }
 
         // Transition to the 6-digit OTP verification view
+        setOtpPurpose("signup");
+        setOtpDigits(["", "", "", "", "", ""]);
         setStep("otp");
         setResendCooldown(60);
         setTimeout(() => {
@@ -294,6 +298,8 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
       if (!result.ok) {
         if (result.needsEmailVerification) {
+          setOtpPurpose("signup");
+          setOtpDigits(["", "", "", "", "", ""]);
           setStep("otp");
           setResendCooldown(60);
           setStatusBanner(
@@ -337,13 +343,32 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
       setIsSubmitting(true);
 
       const validEmail = emailSchema.parse(email);
+      const deviceInfo =
+        typeof navigator !== "undefined" ? navigator.userAgent : "Web Browser";
+
+      if (otpPurpose === "recovery") {
+        const result = await verifyPasswordRecoveryOtpAction({
+          email: validEmail,
+          token: parsedOtp.data.token,
+          deviceInfo,
+        });
+
+        if (!result.ok) {
+          setFormError(
+            result.error || "Invalid or expired 6-digit recovery code."
+          );
+          return;
+        }
+
+        router.push("/reset-password");
+        router.refresh();
+        return;
+      }
+
       const result = await verifySignUpOtpAction({
         email: validEmail,
         token: parsedOtp.data.token,
-        deviceInfo:
-          typeof navigator !== "undefined"
-            ? navigator.userAgent
-            : "Web Browser",
+        deviceInfo,
       });
 
       if (!result.ok) {
@@ -378,7 +403,10 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
     }
 
     try {
-      const result = await resendSignUpOtpAction(parsedEmail.data);
+      const result =
+        otpPurpose === "recovery"
+          ? await requestPasswordResetAction(parsedEmail.data)
+          : await resendSignUpOtpAction(parsedEmail.data);
       if (!result.ok) {
         setFormError(result.error || "Could not resend code.");
         return;
@@ -386,7 +414,11 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
       setResendCooldown(60);
       setOtpDigits(["", "", "", "", "", ""]);
-      setStatusBanner("A new 6-digit verification code has been sent.");
+      setStatusBanner(
+        otpPurpose === "recovery"
+          ? "A new 6-digit recovery code has been sent."
+          : "A new 6-digit verification code has been sent."
+      );
       otpInputRefs.current[0]?.focus();
     } catch (err) {
       setFormError(
@@ -419,9 +451,16 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         return;
       }
 
+      setOtpPurpose("recovery");
+      setOtpDigits(["", "", "", "", "", ""]);
+      setStep("otp");
+      setResendCooldown(60);
       setStatusBanner(
-        "If an account exists for this email, a password reset link has been sent."
+        "If an account exists for this email, a 6-digit recovery code has been sent."
       );
+      setTimeout(() => {
+        otpInputRefs.current[0]?.focus();
+      }, 100);
     } catch (err) {
       setFormError(
         err instanceof Error
@@ -434,15 +473,17 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   };
 
   // ===================================================================
-  // STEP 2: MINIMAL 6-DIGIT OTP VERIFICATION (ONLY AFTER SIGN-UP SUBMIT)
+  // STEP 2: MINIMAL 6-DIGIT OTP VERIFICATION (SIGN-UP OR PASSWORD RECOVERY)
   // ===================================================================
   if (step === "otp") {
+    const isRecoveryOtp = otpPurpose === "recovery";
     return (
       <div className="w-full animate-auth-fade-in space-y-6">
         <button
           type="button"
           onClick={() => {
             setStep("form");
+            setOtpDigits(["", "", "", "", "", ""]);
             setFormError("");
             setStatusBanner("");
           }}
@@ -454,10 +495,12 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">
-            Verify your email
+            {isRecoveryOtp ? "Enter recovery code" : "Verify your email"}
           </h1>
           <p className="text-xs sm:text-sm text-[#717588] mt-1.5">
-            Enter the 6-digit code sent to{" "}
+            {isRecoveryOtp
+              ? "Enter the 6-digit password reset code sent to "
+              : "Enter the 6-digit code sent to "}
             <span className="font-bold text-[#171b2a]">{email.trim()}</span>
           </p>
         </div>
@@ -513,6 +556,8 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Verifying code...</span>
               </>
+            ) : isRecoveryOtp ? (
+              "Verify & Reset Password"
             ) : (
               "Verify & Continue"
             )}

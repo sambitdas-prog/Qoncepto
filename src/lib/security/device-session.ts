@@ -11,6 +11,20 @@ export const DEVICE_COOKIE_NAME = DEVICE_TOKEN_COOKIE;
 export const RECOVERY_FLOW_COOKIE_NAME = RECOVERY_FLOW_COOKIE;
 export const RECOVERY_GRANT_COOKIE_NAME = "qoncepto_recovery_grant";
 
+/**
+ * Matches Supabase Auth session cookies (`sb-<ref>-auth-token` and its `.0`, `.1`
+ * chunked parts) while deliberately excluding PKCE verifier cookies
+ * (`*-code-verifier`) so middleware and sign-out cleanup never treat an in-flight
+ * PKCE verifier as a broken session or wipe it prematurely.
+ */
+export function isSupabaseSessionCookieName(name: string): boolean {
+  return (
+    name.startsWith("sb-") &&
+    name.includes("-auth-token") &&
+    !name.endsWith("-code-verifier")
+  );
+}
+
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 export type VerifiedIdentityResult =

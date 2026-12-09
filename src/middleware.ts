@@ -5,6 +5,7 @@ import {
   DEVICE_COOKIE_NAME,
   RECOVERY_FLOW_COOKIE_NAME,
   checkVerifiedStudentIdentity,
+  isSupabaseSessionCookieName,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 
@@ -95,7 +96,7 @@ function clearAuthCookiesOnResponse(
     secure: process.env.NODE_ENV === "production",
   });
   for (const c of allCookies) {
-    if (c.name.startsWith("sb-")) {
+    if (isSupabaseSessionCookieName(c.name)) {
       res.cookies.delete(c.name);
     }
   }
@@ -185,8 +186,8 @@ export async function middleware(request: NextRequest) {
   }
 
   const allCookies = request.cookies.getAll();
-  const hasAuthCookie = allCookies.some(
-    (c) => c.name.startsWith("sb-") && c.name.includes("-auth-token")
+  const hasAuthCookie = allCookies.some((c) =>
+    isSupabaseSessionCookieName(c.name)
   );
 
   // Fast-path for unauthenticated requests: Avoid unnecessary remote round-trips

@@ -313,7 +313,7 @@ export function ResetPasswordPortal({
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold mb-3 shadow-2xs">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>Email Link Verified</span>
+            <span>Recovery Verified</span>
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#171b2a]">

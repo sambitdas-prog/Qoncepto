@@ -5,6 +5,7 @@ import type { User } from "@supabase/supabase-js";
 import {
   DEVICE_COOKIE_NAME,
   checkVerifiedStudentIdentity,
+  isSupabaseSessionCookieName,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import type { QonceptoJwtPayload } from "@/lib/supabase/jwt";
@@ -94,7 +95,7 @@ export const getAuthenticatedUser = cache(
       const cookieStore = await cookies();
       const hasAuthCookie = cookieStore
         .getAll()
-        .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
+        .some((c) => isSupabaseSessionCookieName(c.name));
 
       if (!hasAuthCookie) {
         return null;

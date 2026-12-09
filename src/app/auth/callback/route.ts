@@ -261,9 +261,15 @@ export async function GET(request: Request) {
     }
   }
 
-  // 2. Handle PKCE code exchange
+  let recoveryFailureMessage = "Invalid or expired recovery link";
+
+  // 2. Handle PKCE code exchange (preserve multi-flow `sb_flow_id` when present)
   if (code) {
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    const flowId = searchParams.get("sb_flow_id") || undefined;
+    const { data, error } = await supabase.auth.exchangeCodeForSession(
+      code,
+      flowId ? { flowId } : undefined
+    );
 
     if (!error && data.user) {
       return finalizeAuthenticatedCallback({
@@ -278,6 +284,15 @@ export async function GET(request: Request) {
         supabase,
       });
     }
+
+    if (
+      error &&
+      (error.code === "pkce_code_verifier_not_found" ||
+        /code verifier/i.test(error.message || ""))
+    ) {
+      recoveryFailureMessage =
+        "This recovery link must be opened in the same browser where it was requested. Request a new code on the sign-in page and enter the 6-digit recovery code instead.";
+    }
   }
 
   // 3. Fallback error redirects
@@ -287,7 +302,7 @@ export async function GET(request: Request) {
     hasRecoveryCookie
   ) {
     const res = NextResponse.redirect(
-      `${origin}/reset-password?error=Invalid+or+expired+recovery+link`
+      `${origin}/reset-password?error=${encodeURIComponent(recoveryFailureMessage)}`
     );
     res.cookies.delete(RECOVERY_FLOW_COOKIE_NAME);
     return res;
