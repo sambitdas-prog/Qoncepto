@@ -130,7 +130,7 @@ export async function GET(
   ).caches?.default;
   const cleanCachePath = storagePath.replace(/^\/+/, "");
   const cacheKey = new Request(
-    `https://r2-cache.qoncepto.internal/unit-pdf/${encodeURIComponent(storageBucket)}/${cacheVersion}/${cleanCachePath}`,
+    `${request.nextUrl.origin}/__r2_cache/unit-pdf/${encodeURIComponent(storageBucket)}/${cacheVersion}/${cleanCachePath}`,
     { method: "GET" }
   );
 
@@ -140,6 +140,7 @@ export async function GET(
       const rawBytes = new Uint8Array(await cachedResponse.arrayBuffer());
       const encrypted = encryptPdfPayload(rawBytes, aesKeyHex);
       responseHeaders["Content-Length"] = String(encrypted.byteLength);
+      responseHeaders["X-Qoncepto-Cache"] = "HIT";
       return new NextResponse(new Uint8Array(encrypted), {
         status: 200,
         headers: responseHeaders,
@@ -177,6 +178,7 @@ export async function GET(
 
   const encrypted = encryptPdfPayload(rawBytes, aesKeyHex);
   responseHeaders["Content-Length"] = String(encrypted.byteLength);
+  responseHeaders["X-Qoncepto-Cache"] = "MISS";
 
   return new NextResponse(new Uint8Array(encrypted), {
     status: 200,

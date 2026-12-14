@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import {
   authorizeStudentTopicAccess,
   authorizeStudentUnitAccess,
@@ -82,11 +83,14 @@ export async function issueTopicDrmTicket(
     gatekeeperSecret &&
     gatekeeperSecret.length >= 32
   ) {
+    const reqHeaders = await headers();
+    const userAgent = reqHeaders.get("user-agent") || "";
     const signedUrl = signMediaGatekeeperUrl({
       baseUrl: gatekeeperBase,
       storagePath: videoPath,
-      ttlSeconds: 120,
+      ttlSeconds: 20,
       secret: gatekeeperSecret,
+      userAgent,
     });
 
     return {

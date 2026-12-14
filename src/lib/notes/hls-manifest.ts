@@ -120,16 +120,23 @@ export function parseHlsPlaylistDurationSeconds(
   return rounded;
 }
 
+export function hashGatekeeperUserAgent(userAgent?: string | null): string {
+  const normalized = (userAgent ?? "").trim().slice(0, 512);
+  return crypto.createHash("sha256").update(normalized, "utf8").digest("hex");
+}
+
 /**
  * Signs an HMAC-SHA256 token compatible with `workers/media-gatekeeper`
- * bound to a specific lecture directory prefix and expiration timestamp.
- * Fails closed if `secret` is missing or shorter than 32 characters.
+ * bound to a specific lecture directory prefix, expiration timestamp, single-use nonce,
+ * and browser User-Agent hash. Fails closed if `secret` is missing or < 32 chars.
  */
 export function signMediaGatekeeperUrl(params: {
   baseUrl: string;
   storagePath: string;
   ttlSeconds?: number;
   secret: string;
+  userAgent?: string | null;
+  nonce?: string;
 }): string {
   const trimmedSecret = params.secret?.trim() ?? "";
   if (trimmedSecret.length < MIN_GATEKEEPER_SECRET_LENGTH) {
@@ -144,11 +151,13 @@ export function signMediaGatekeeperUrl(params: {
   const slashIdx = pathname.lastIndexOf("/");
   const lecturePrefix = slashIdx > 0 ? pathname.slice(0, slashIdx + 1) : "/";
 
-  const exp = String(Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 120));
+  const exp = String(Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 20));
+  const nonce = params.nonce || crypto.randomBytes(8).toString("hex");
+  const uaHash = hashGatekeeperUserAgent(params.userAgent);
   const token = crypto
     .createHmac("sha256", trimmedSecret)
-    .update(`${lecturePrefix}:${exp}`, "utf8")
+    .update(`${lecturePrefix}:${exp}:${nonce}:${uaHash}`, "utf8")
     .digest("hex");
 
-  return `${cleanBase}${pathname}?token=${token}&exp=${exp}`;
+  return `${cleanBase}${pathname}?token=${token}&exp=${exp}&n=${nonce}`;
 }

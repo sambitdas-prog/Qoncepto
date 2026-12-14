@@ -4,15 +4,20 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 
-export interface PipVideoSession {
-  /** Unique monotonic key so each openPip() call mounts cleanly once without ever re-triggering on time updates */
-  sessionId: number;
+export interface VideoChapter {
+  title: string;
+  time_seconds: number;
+}
+
+export interface ActiveVideoLecture {
   subjectId: string;
   unitId: string;
   unitNumber: number;
@@ -21,126 +26,212 @@ export interface PipVideoSession {
   topicNumber: string;
   title: string;
   watchHref: string;
-  streamUrl: string;
-  isHls: boolean;
   posterUrl?: string | null;
-  initialTime: number;
-  initialPlaying: boolean;
-  initialVolume: number;
-  initialMuted: boolean;
-  initialPlaybackRate: number;
+  chapters?: VideoChapter[] | null;
+  nextLecture?: { href: string; title: string } | null;
   studentId?: string;
   studentName?: string;
   studentEmail?: string;
 }
 
-export interface PipPlaybackSnapshot {
-  currentTime: number;
-  isPlaying: boolean;
-  playbackRate: number;
+export interface InlineDockTarget {
+  topicId: string;
+  el: HTMLDivElement;
+  isTheaterMode: boolean;
+  onToggleTheaterMode?: () => void;
 }
 
+export type PlayerMode = "inline" | "pip";
+
 interface VideoPipContextValue {
-  session: PipVideoSession | null;
-  openPip: (next: Omit<PipVideoSession, "sessionId">) => void;
-  closePip: () => void;
-  /**
-   * Ref-backed live playback state (ZERO React re-renders per second -> zero HLS reload / zero jitter).
-   */
-  reportLivePlayback: (snapshot: Partial<PipPlaybackSnapshot>) => void;
-  getLivePlayback: () => PipPlaybackSnapshot;
-  saveRestoreSnapshot: (topicId: string, snapshot: PipPlaybackSnapshot) => void;
-  consumeRestoreSnapshot: (topicId: string) => PipPlaybackSnapshot | null;
+  lecture: ActiveVideoLecture | null;
+  mode: PlayerMode;
+  dock: InlineDockTarget | null;
+  seekRequest: { timeSeconds: number; seq: number } | null;
+  activateLecture: (next: ActiveVideoLecture) => void;
+  registerDock: (target: InlineDockTarget) => void;
+  unregisterDock: (topicId: string, el: HTMLDivElement) => void;
+  enterPip: () => void;
+  restoreToInline: (topicId?: string) => void;
+  markPendingRestore: (topicId: string) => void;
+  closePlayer: () => void;
+  requestSeek: (timeSeconds: number) => void;
 }
 
 const VideoPipContext = createContext<VideoPipContextValue | null>(null);
 
+const AUTH_ROUTE_PREFIXES = [
+  "/sign-in",
+  "/sign-up",
+  "/reset-password",
+  "/onboarding",
+];
+
 export function VideoPipProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<PipVideoSession | null>(null);
-  const sessionSeqRef = useRef(0);
+  const pathname = usePathname();
+  const [lecture, setLecture] = useState<ActiveVideoLecture | null>(null);
+  const [mode, setMode] = useState<PlayerMode>("inline");
+  const [dock, setDock] = useState<InlineDockTarget | null>(null);
+  const [seekRequest, setSeekRequest] = useState<{
+    timeSeconds: number;
+    seq: number;
+  } | null>(null);
 
-  // Mutable ref stores live playback progress with ZERO React state churn
-  const livePlaybackRef = useRef<PipPlaybackSnapshot>({
-    currentTime: 0,
-    isPlaying: false,
-    playbackRate: 1,
-  });
+  const pendingRestoreTopicRef = useRef<string | null>(null);
+  const lectureTopicRef = useRef<string | null>(null);
+  const modeRef = useRef<PlayerMode>("inline");
+  const dockRef = useRef<InlineDockTarget | null>(null);
 
-  // Ref map stores restore snapshots when returning from PiP to the watch page
-  const restoreMapRef = useRef<Record<string, PipPlaybackSnapshot>>({});
+  useEffect(() => {
+    lectureTopicRef.current = lecture?.topicId ?? null;
+  }, [lecture]);
 
-  const openPip = useCallback((next: Omit<PipVideoSession, "sessionId">) => {
-    sessionSeqRef.current += 1;
-    livePlaybackRef.current = {
-      currentTime: next.initialTime,
-      isPlaying: next.initialPlaying,
-      playbackRate: next.initialPlaybackRate,
-    };
-    setSession({
-      ...next,
-      sessionId: sessionSeqRef.current,
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    dockRef.current = dock;
+  }, [dock]);
+
+  // Automatically close playback if the user navigates to auth/onboarding routes
+  useEffect(() => {
+    if (
+      pathname &&
+      AUTH_ROUTE_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+      )
+    ) {
+      pendingRestoreTopicRef.current = null;
+      queueMicrotask(() => {
+        setLecture(null);
+        setMode("inline");
+        setDock(null);
+      });
+    }
+  }, [pathname]);
+
+  // When docked inline and the watch page unmounts without entering PiP, close the inline player
+  // on the next animation frame (gives Next.js topic-to-topic transitions a frame to hand off cleanly).
+  useEffect(() => {
+    if (!lecture || mode !== "inline" || dock !== null) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (modeRef.current === "inline" && dockRef.current === null) {
+        setLecture(null);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [lecture, mode, dock]);
+
+  const activateLecture = useCallback((next: ActiveVideoLecture) => {
+    setLecture((prev) => {
+      if (
+        prev &&
+        prev.topicId === next.topicId &&
+        prev.title === next.title &&
+        prev.nextLecture?.href === next.nextLecture?.href &&
+        prev.chapters === next.chapters
+      ) {
+        return prev;
+      }
+      if (prev && prev.topicId === next.topicId) {
+        return { ...prev, ...next };
+      }
+      pendingRestoreTopicRef.current = null;
+      setMode("inline");
+      return next;
     });
   }, []);
 
-  const closePip = useCallback(() => {
-    setSession(null);
-  }, []);
-
-  const reportLivePlayback = useCallback(
-    (patch: Partial<PipPlaybackSnapshot>) => {
-      livePlaybackRef.current = {
-        ...livePlaybackRef.current,
-        ...patch,
-      };
-    },
-    []
-  );
-
-  const getLivePlayback = useCallback((): PipPlaybackSnapshot => {
-    return { ...livePlaybackRef.current };
-  }, []);
-
-  const saveRestoreSnapshot = useCallback(
-    (topicId: string, snapshot: PipPlaybackSnapshot) => {
-      restoreMapRef.current[topicId] = snapshot;
-    },
-    []
-  );
-
-  const consumeRestoreSnapshot = useCallback(
-    (topicId: string): PipPlaybackSnapshot | null => {
-      const snap = restoreMapRef.current[topicId] ?? null;
-      if (snap) {
-        delete restoreMapRef.current[topicId];
+  const registerDock = useCallback((target: InlineDockTarget) => {
+    setDock((prev) => {
+      if (
+        prev &&
+        prev.topicId === target.topicId &&
+        prev.el === target.el &&
+        prev.isTheaterMode === target.isTheaterMode
+      ) {
+        return prev;
       }
-      return snap;
-    },
-    []
-  );
+      return target;
+    });
+    if (pendingRestoreTopicRef.current === target.topicId) {
+      pendingRestoreTopicRef.current = null;
+      setMode("inline");
+    }
+  }, []);
 
-  const contextValue = useMemo<VideoPipContextValue>(
+  const unregisterDock = useCallback((topicId: string, el: HTMLDivElement) => {
+    setDock((prev) => {
+      if (prev && prev.topicId === topicId && prev.el === el) {
+        return null;
+      }
+      return prev;
+    });
+  }, []);
+
+  const enterPip = useCallback(() => {
+    if (!lectureTopicRef.current) return;
+    pendingRestoreTopicRef.current = null;
+    setMode("pip");
+  }, []);
+
+  const restoreToInline = useCallback((topicId?: string) => {
+    if (topicId && lectureTopicRef.current !== topicId) return;
+    pendingRestoreTopicRef.current = null;
+    setMode("inline");
+  }, []);
+
+  const markPendingRestore = useCallback((topicId: string) => {
+    pendingRestoreTopicRef.current = topicId;
+  }, []);
+
+  const closePlayer = useCallback(() => {
+    pendingRestoreTopicRef.current = null;
+    setLecture(null);
+    setMode("inline");
+  }, []);
+
+  const requestSeek = useCallback((timeSeconds: number) => {
+    setSeekRequest((prev) => ({
+      timeSeconds,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const value = useMemo<VideoPipContextValue>(
     () => ({
-      session,
-      openPip,
-      closePip,
-      reportLivePlayback,
-      getLivePlayback,
-      saveRestoreSnapshot,
-      consumeRestoreSnapshot,
+      lecture,
+      mode,
+      dock,
+      seekRequest,
+      activateLecture,
+      registerDock,
+      unregisterDock,
+      enterPip,
+      restoreToInline,
+      markPendingRestore,
+      closePlayer,
+      requestSeek,
     }),
     [
-      session,
-      openPip,
-      closePip,
-      reportLivePlayback,
-      getLivePlayback,
-      saveRestoreSnapshot,
-      consumeRestoreSnapshot,
+      lecture,
+      mode,
+      dock,
+      seekRequest,
+      activateLecture,
+      registerDock,
+      unregisterDock,
+      enterPip,
+      restoreToInline,
+      markPendingRestore,
+      closePlayer,
+      requestSeek,
     ]
   );
 
   return (
-    <VideoPipContext.Provider value={contextValue}>
+    <VideoPipContext.Provider value={value}>
       {children}
     </VideoPipContext.Provider>
   );

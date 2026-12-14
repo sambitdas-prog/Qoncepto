@@ -159,13 +159,14 @@ describe("Notes & R2 Storage Contracts", () => {
     );
 
     const signed = signMediaGatekeeperUrl({
-      baseUrl: "https://media.qoncepto.in/",
+      baseUrl: "https://media.qoncepto.com/",
       storagePath: "/lectures/lec-01/playlist.m3u8",
-      ttlSeconds: 120,
+      ttlSeconds: 20,
       secret: "test-secret-0123456789abcdef0123456789",
+      userAgent: "Mozilla/5.0 Chrome/131.0.0.0",
     });
     expect(signed).toMatch(
-      /^https:\/\/media\.qoncepto\.in\/lectures\/lec-01\/playlist\.m3u8\?token=[a-f0-9]{64}&exp=\d+$/
+      /^https:\/\/media\.qoncepto\.com\/lectures\/lec-01\/playlist\.m3u8\?token=[a-f0-9]{64}&exp=\d+&n=[a-f0-9]{16}$/
     );
   });
 

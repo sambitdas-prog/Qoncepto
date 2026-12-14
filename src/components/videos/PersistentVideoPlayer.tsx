@@ -1,0 +1,1818 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import Hls from "hls.js";
+import {
+  AlertCircle,
+  ArrowRight,
+  Gauge,
+  GripHorizontal,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
+  PictureInPicture2,
+  Play,
+  PlayCircle,
+  RectangleHorizontal,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Volume1,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { issueTopicDrmTicket } from "@/app/app/subjects/[subjectId]/notes/actions";
+import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import { useVideoPip } from "./VideoPipContext";
+
+const SKIP_SECONDS = 5;
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+const EDGE_MARGIN = 16;
+const TOP_SAFE_MARGIN = 72;
+const MIN_PIP_WIDTH = 260;
+const MAX_PIP_WIDTH = 720;
+const GLIDE_MS = 320;
+const GLIDE_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+interface BoxRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function formatVideoTime(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
+  const safe = Math.floor(totalSeconds);
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function getDefaultPipWidth(viewportW: number): number {
+  const ideal = viewportW < 640 ? Math.min(312, viewportW - 24) : 400;
+  return Math.max(
+    MIN_PIP_WIDTH,
+    Math.min(ideal, viewportW - EDGE_MARGIN * 2)
+  );
+}
+
+function clampPipSize(
+  rawWidth: number,
+  viewportW: number,
+  viewportH: number
+): { width: number; height: number } {
+  const maxByW = Math.max(
+    MIN_PIP_WIDTH,
+    Math.min(MAX_PIP_WIDTH, viewportW - EDGE_MARGIN * 2)
+  );
+  const maxByH = Math.max(
+    MIN_PIP_WIDTH,
+    Math.floor(((viewportH - TOP_SAFE_MARGIN - EDGE_MARGIN) * 16) / 9)
+  );
+  const maxAllowed = Math.max(MIN_PIP_WIDTH, Math.min(maxByW, maxByH));
+  const width = Math.round(
+    Math.min(maxAllowed, Math.max(MIN_PIP_WIDTH, rawWidth))
+  );
+  return { width, height: Math.round((width * 9) / 16) };
+}
+
+function snapRectToNearestBorder(
+  rect: BoxRect,
+  viewportW: number,
+  viewportH: number
+): BoxRect {
+  const { width, height } = clampPipSize(rect.width, viewportW, viewportH);
+  const minX = EDGE_MARGIN;
+  const maxX = Math.max(minX, viewportW - width - EDGE_MARGIN);
+  const minY = Math.min(
+    TOP_SAFE_MARGIN,
+    Math.max(EDGE_MARGIN, viewportH - height - EDGE_MARGIN)
+  );
+  const maxY = Math.max(minY, viewportH - height - EDGE_MARGIN);
+
+  const clampedX = Math.min(maxX, Math.max(minX, rect.x));
+  const clampedY = Math.min(maxY, Math.max(minY, rect.y));
+
+  const distLeft = Math.abs(clampedX - minX);
+  const distRight = Math.abs(maxX - clampedX);
+  const distTop = Math.abs(clampedY - minY);
+  const distBottom = Math.abs(maxY - clampedY);
+  const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+  const cornerMagnet = 56;
+
+  if (minDist === distLeft) {
+    const y =
+      distTop <= cornerMagnet
+        ? minY
+        : distBottom <= cornerMagnet
+          ? maxY
+          : clampedY;
+    return { x: minX, y, width, height };
+  }
+  if (minDist === distRight) {
+    const y =
+      distTop <= cornerMagnet
+        ? minY
+        : distBottom <= cornerMagnet
+          ? maxY
+          : clampedY;
+    return { x: maxX, y, width, height };
+  }
+  if (minDist === distTop) {
+    const x =
+      distLeft <= cornerMagnet
+        ? minX
+        : distRight <= cornerMagnet
+          ? maxX
+          : clampedX;
+    return { x, y: minY, width, height };
+  }
+  const x =
+    distLeft <= cornerMagnet
+      ? minX
+      : distRight <= cornerMagnet
+        ? maxX
+        : clampedX;
+  return { x, y: maxY, width, height };
+}
+
+function getDefaultPipRect(): BoxRect {
+  if (typeof window === "undefined") {
+    return { x: EDGE_MARGIN, y: TOP_SAFE_MARGIN, width: 400, height: 225 };
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const width = getDefaultPipWidth(vw);
+  const height = Math.round((width * 9) / 16);
+  return {
+    x: Math.max(EDGE_MARGIN, vw - width - EDGE_MARGIN),
+    y: Math.max(TOP_SAFE_MARGIN, vh - height - EDGE_MARGIN),
+    width,
+    height,
+  };
+}
+
+function SkipBack5Icon({ className = "h-7 w-7" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M9.6 10.2A10.2 10.2 0 1 1 6.4 17.5"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M6.4 7.2V11.2H10.4"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <text
+        x="16.2"
+        y="20.2"
+        textAnchor="middle"
+        fill="currentColor"
+        fontSize="10.5"
+        fontWeight="700"
+        fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+      >
+        5
+      </text>
+    </svg>
+  );
+}
+
+function SkipForward5Icon({ className = "h-7 w-7" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M22.4 10.2A10.2 10.2 0 1 0 25.6 17.5"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M25.6 7.2V11.2H21.6"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <text
+        x="15.8"
+        y="20.2"
+        textAnchor="middle"
+        fill="currentColor"
+        fontSize="10.5"
+        fontWeight="700"
+        fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+      >
+        5
+      </text>
+    </svg>
+  );
+}
+
+const RESIZE_HANDLES: ReadonlyArray<{ edge: ResizeEdge; cls: string }> = [
+  { edge: "n", cls: "top-0 inset-x-3 h-2 cursor-ns-resize" },
+  { edge: "s", cls: "bottom-0 inset-x-3 h-2 cursor-ns-resize" },
+  { edge: "w", cls: "left-0 inset-y-3 w-2 cursor-ew-resize" },
+  { edge: "e", cls: "right-0 inset-y-3 w-2 cursor-ew-resize" },
+  { edge: "nw", cls: "top-0 left-0 w-3.5 h-3.5 cursor-nwse-resize" },
+  { edge: "ne", cls: "top-0 right-0 w-3.5 h-3.5 cursor-nesw-resize" },
+  { edge: "sw", cls: "bottom-0 left-0 w-3.5 h-3.5 cursor-nesw-resize" },
+  { edge: "se", cls: "bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize" },
+];
+
+export function PersistentVideoPlayer() {
+  const player = useVideoPip();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const lecture = player?.lecture ?? null;
+  const mode = player?.mode ?? "inline";
+  const dock = player?.dock ?? null;
+  const seekRequest = player?.seekRequest ?? null;
+  const activeDock =
+    lecture && dock && dock.topicId === lecture.topicId ? dock : null;
+  const isPip = mode === "pip";
+
+  // Stream & DRM state (only re-runs when `topicId` or `reloadNonce` changes — NEVER on PiP toggle)
+  const [videoStreamUrl, setVideoStreamUrl] = useState<string | null>(null);
+  const [isVideoHls, setIsVideoHls] = useState(false);
+  const [isVideoLoading, setIsVideoLoading] = useState(true);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  // Playback state
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Chrome & interaction state
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [hoverPercent, setHoverPercent] = useState<number | null>(null);
+  const [skipFeedback, setSkipFeedback] = useState<{
+    direction: "back" | "forward";
+    seq: number;
+  } | null>(null);
+  const [watermarkPos, setWatermarkPos] = useState({ top: 14, left: 56 });
+  const [watermarkTime, setWatermarkTime] = useState("");
+
+  // Positioning, glide animation, and PiP drag/resize geometry
+  const [inlineDocRect, setInlineDocRect] = useState<BoxRect | null>(null);
+  const [pipRect, setPipRect] = useState<BoxRect>(() => getDefaultPipRect());
+  const [glide, setGlide] = useState<{
+    rect: BoxRect;
+    animating: boolean;
+  } | null>(null);
+  const [interactionMode, setInteractionMode] = useState<
+    "idle" | "dragging" | "resizing"
+  >("idle");
+
+  // Refs
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const scrubTrackRef = useRef<HTMLDivElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const hideControlsTimerRef = useRef<number | null>(null);
+  const skipFeedbackTimerRef = useRef<number | null>(null);
+  const lastNonZeroVolumeRef = useRef<number>(1);
+  const autoPlayAttemptedRef = useRef<string | null>(null);
+  const pipRectRef = useRef<BoxRect>(pipRect);
+  const prevModeRef = useRef<"inline" | "pip">(mode);
+  const lastMeasuredViewportRectRef = useRef<BoxRect | null>(null);
+  const dragStateRef = useRef<{
+    pointerX: number;
+    pointerY: number;
+    startRect: BoxRect;
+    moved: boolean;
+  } | null>(null);
+  const resizeStateRef = useRef<{
+    edge: ResizeEdge;
+    pointerX: number;
+    pointerY: number;
+    startRect: BoxRect;
+  } | null>(null);
+
+  useEffect(() => {
+    pipRectRef.current = pipRect;
+  }, [pipRect]);
+
+  const topicId = lecture?.topicId ?? null;
+  const subjectId = lecture?.subjectId ?? null;
+  const unitId = lecture?.unitId ?? null;
+  const studentId = lecture?.studentId ?? null;
+  const activeDockEl = activeDock?.el ?? null;
+  const isTheaterMode = activeDock?.isTheaterMode ?? false;
+
+  // Measure the inline 16:9 dock slot (document-relative so native scroll has 0ms lag)
+  const measureDock = useCallback((): BoxRect | null => {
+    if (!activeDockEl || typeof window === "undefined") return null;
+    const r = activeDockEl.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const viewportBox: BoxRect = {
+      x: r.left,
+      y: r.top,
+      width: r.width,
+      height: r.height,
+    };
+    lastMeasuredViewportRectRef.current = viewportBox;
+    const docBox: BoxRect = {
+      x: r.left + window.scrollX,
+      y: r.top + window.scrollY,
+      width: r.width,
+      height: r.height,
+    };
+    setInlineDocRect(docBox);
+    return viewportBox;
+  }, [activeDockEl]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!activeDockEl) return;
+    measureDock();
+    const ro = new ResizeObserver(() => {
+      measureDock();
+    });
+    ro.observe(activeDockEl);
+    window.addEventListener("resize", measureDock);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measureDock);
+    };
+  }, [activeDockEl, isTheaterMode, measureDock]);
+
+  // Keep PiP cleanly snapped inside viewport on window resize
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      setPipRect((prev) =>
+        snapRectToNearestBorder(prev, window.innerWidth, window.innerHeight)
+      );
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Smooth YouTube-style glide animation whenever mode switches between "inline" <-> "pip"
+  useIsomorphicLayoutEffect(() => {
+    const prevMode = prevModeRef.current;
+    prevModeRef.current = mode;
+    if (prevMode === mode || typeof window === "undefined") return;
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer = 0;
+
+    if (mode === "pip") {
+      const currentElRect = frameRef.current?.getBoundingClientRect();
+      const fromRect: BoxRect =
+        currentElRect && currentElRect.width > 0
+          ? {
+              x: currentElRect.left,
+              y: currentElRect.top,
+              width: currentElRect.width,
+              height: currentElRect.height,
+            }
+          : (lastMeasuredViewportRectRef.current ?? pipRectRef.current);
+
+      const targetPip = snapRectToNearestBorder(
+        pipRectRef.current,
+        window.innerWidth,
+        window.innerHeight
+      );
+      setPipRect(targetPip);
+      setGlide({ rect: fromRect, animating: false });
+
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setGlide({ rect: targetPip, animating: true });
+        });
+      });
+      timer = window.setTimeout(() => {
+        setGlide(null);
+      }, GLIDE_MS + 40);
+    } else if (activeDockEl) {
+      const fromRect = pipRectRef.current;
+      const targetViewport = measureDock();
+      if (targetViewport) {
+        setGlide({ rect: fromRect, animating: false });
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            setGlide({ rect: targetViewport, animating: true });
+          });
+        });
+        timer = window.setTimeout(() => {
+          measureDock();
+          setGlide(null);
+        }, GLIDE_MS + 40);
+      }
+    }
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [mode, activeDockEl, measureDock]);
+
+  // 1. Issue DRM video ticket strictly once per lecture (`topicId`), never on PiP transitions
+  useEffect(() => {
+    if (!topicId || !subjectId || !unitId) return;
+
+    let cancelled = false;
+    autoPlayAttemptedRef.current = null;
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setIsVideoLoading(true);
+      setVideoError(null);
+      setVideoStreamUrl(null);
+      setIsVideoHls(false);
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setCurrentTime(0);
+      setDuration(0);
+      setBufferedEnd(0);
+      setSpeedMenuOpen(false);
+
+      issueTopicDrmTicket(topicId, "video", { subjectId, unitId })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok && res.url) {
+            setVideoStreamUrl(res.url);
+            setIsVideoHls(Boolean(res.isHls));
+          } else {
+            setVideoError(
+              res.error || "Unable to authorize this video lecture stream."
+            );
+          }
+          setIsVideoLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setVideoError("Network error while loading the video lecture.");
+            setIsVideoLoading(false);
+          }
+        });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [topicId, subjectId, unitId, reloadNonce]);
+
+  const attemptAutoPlay = useCallback((el: HTMLVideoElement, url: string) => {
+    if (autoPlayAttemptedRef.current === url) return;
+    autoPlayAttemptedRef.current = url;
+    setIsBuffering(true);
+    const playPromise = el.play();
+    if (playPromise !== undefined) {
+      playPromise.catch((err: unknown) => {
+        const errName =
+          err && typeof err === "object" && "name" in err
+            ? String((err as { name?: unknown }).name)
+            : "";
+        if (errName === "NotAllowedError" && !el.muted) {
+          el.muted = true;
+          setIsMuted(true);
+          void el.play().catch(() => setIsBuffering(false));
+          return;
+        }
+        setIsBuffering(false);
+      });
+    }
+  }, []);
+
+  // 2. Attach HLS.js / native HLS strictly once per stream URL (never recreated on PiP glide!)
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !videoStreamUrl || isVideoLoading) return;
+
+    if (!isVideoHls) {
+      videoEl.src = videoStreamUrl;
+      return;
+    }
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        xhrSetup: (xhr) => {
+          xhr.withCredentials = true;
+        },
+      });
+      hlsRef.current = hls;
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        attemptAutoPlay(videoEl, videoStreamUrl);
+      });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) {
+          setVideoError(
+            "Stream interrupted or unavailable. Click Retry to refresh your protected session."
+          );
+        }
+      });
+
+      hls.loadSource(videoStreamUrl);
+      hls.attachMedia(videoEl);
+
+      return () => {
+        hlsRef.current = null;
+        hls.destroy();
+      };
+    }
+
+    if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+      videoEl.src = videoStreamUrl;
+    }
+  }, [videoStreamUrl, isVideoHls, isVideoLoading, attemptAutoPlay]);
+
+  // Sync playback rate & volume
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el) el.playbackRate = playbackRate;
+  }, [playbackRate]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.volume = volume;
+    el.muted = isMuted;
+  }, [volume, isMuted]);
+
+  // Track native fullscreen changes
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  // Moving forensic student watermark
+  useEffect(() => {
+    if (!videoStreamUrl) return;
+    const updateWatermark = () => {
+      setWatermarkPos({
+        top: Math.floor(12 + Math.random() * 58),
+        left: Math.floor(8 + Math.random() * 50),
+      });
+      setWatermarkTime(
+        new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
+    };
+    updateWatermark();
+    const timer = window.setInterval(updateWatermark, 17000);
+    return () => window.clearInterval(timer);
+  }, [videoStreamUrl]);
+
+  // Watch-hour telemetry heartbeat (one single timer across both inline & PiP)
+  useEffect(() => {
+    if (!videoStreamUrl || !topicId || !studentId) return;
+    const supabase = createBrowserSupabaseClient();
+    const timer = window.setInterval(() => {
+      const el = videoRef.current;
+      if (!el || el.paused || el.ended || document.hidden) return;
+      void supabase
+        .rpc("log_watch_heartbeat", { p_video_id: topicId })
+        .then(
+          () => {},
+          () => {}
+        );
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [videoStreamUrl, topicId, studentId]);
+
+  // Controls auto-hide (inline / fullscreen)
+  const scheduleHideControls = useCallback(() => {
+    if (hideControlsTimerRef.current) {
+      window.clearTimeout(hideControlsTimerRef.current);
+    }
+    hideControlsTimerRef.current = window.setTimeout(() => {
+      const el = videoRef.current;
+      if (el && !el.paused && !el.ended) {
+        setControlsVisible(false);
+      }
+    }, 2600);
+  }, []);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  useEffect(() => {
+    return () => {
+      if (hideControlsTimerRef.current) {
+        window.clearTimeout(hideControlsTimerRef.current);
+      }
+      if (skipFeedbackTimerRef.current) {
+        window.clearTimeout(skipFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Respond to chapter timestamp seek requests from the watch page
+  useEffect(() => {
+    if (!seekRequest) return;
+    const el = videoRef.current;
+    if (!el) return;
+    const target = Math.max(0, seekRequest.timeSeconds);
+    el.currentTime = target;
+    queueMicrotask(() => {
+      setCurrentTime(target);
+      void el.play().catch(() => {});
+      revealControls();
+    });
+  }, [seekRequest, revealControls]);
+
+  const togglePlayPause = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    setSpeedMenuOpen(false);
+    if (el.paused || el.ended) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+    revealControls();
+  }, [revealControls]);
+
+  const skipBy = useCallback(
+    (delta: number) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const maxT =
+        Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : duration;
+      const next = Math.min(
+        Math.max(0, el.currentTime + delta),
+        maxT > 0 ? maxT : Math.max(0, el.currentTime + delta)
+      );
+      el.currentTime = next;
+      setCurrentTime(next);
+      setSkipFeedback((prev) => ({
+        direction: delta < 0 ? "back" : "forward",
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      if (skipFeedbackTimerRef.current) {
+        window.clearTimeout(skipFeedbackTimerRef.current);
+      }
+      skipFeedbackTimerRef.current = window.setTimeout(() => {
+        setSkipFeedback(null);
+      }, 600);
+      revealControls();
+    },
+    [duration, revealControls]
+  );
+
+  const toggleMute = useCallback(() => {
+    if (isMuted || volume === 0) {
+      const restored =
+        lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1;
+      setIsMuted(false);
+      setVolume(restored);
+    } else {
+      lastNonZeroVolumeRef.current = volume;
+      setIsMuted(true);
+    }
+    revealControls();
+  }, [isMuted, volume, revealControls]);
+
+  const handleVolumeChange = useCallback(
+    (nextVol: number) => {
+      const clamped = Math.min(1, Math.max(0, nextVol));
+      setVolume(clamped);
+      if (clamped > 0) {
+        lastNonZeroVolumeRef.current = clamped;
+        setIsMuted(false);
+      } else {
+        setIsMuted(true);
+      }
+      revealControls();
+    },
+    [revealControls]
+  );
+
+  const toggleFullscreen = useCallback(async () => {
+    const container = frameRef.current;
+    if (!container) return;
+    setSpeedMenuOpen(false);
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (container.requestFullscreen) {
+        await container.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen rejection
+    }
+    revealControls();
+  }, [revealControls]);
+
+  const handleEnterPip = useCallback(async () => {
+    if (!player) return;
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+    }
+    setSpeedMenuOpen(false);
+    player.enterPip();
+  }, [player]);
+
+  const handleRestoreFromPip = useCallback(() => {
+    if (!player || !lecture) return;
+    if (activeDock) {
+      player.restoreToInline(lecture.topicId);
+      return;
+    }
+    player.markPendingRestore(lecture.topicId);
+    if (pathname !== lecture.watchHref) {
+      router.push(lecture.watchHref);
+    }
+  }, [player, lecture, activeDock, pathname, router]);
+
+  // Keyboard shortcuts (only when inline or fullscreen — never hijacks Notes/Dashboard during PiP)
+  useEffect(() => {
+    if (!videoStreamUrl || (isPip && !isFullscreen)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space" || e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        skipBy(-SKIP_SECONDS);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        skipBy(SKIP_SECONDS);
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        toggleMute();
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        handleVolumeChange((isMuted ? 0 : volume) + 0.1);
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        handleVolumeChange((isMuted ? 0 : volume) - 0.1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    videoStreamUrl,
+    isPip,
+    isFullscreen,
+    togglePlayPause,
+    skipBy,
+    toggleMute,
+    toggleFullscreen,
+    handleVolumeChange,
+    isMuted,
+    volume,
+  ]);
+
+  // Scrubbing (inline timeline)
+  const seekFromClientX = useCallback(
+    (clientX: number) => {
+      const track = scrubTrackRef.current;
+      const el = videoRef.current;
+      if (!track || !el) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const total =
+        Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : duration;
+      if (total <= 0) return;
+      const targetTime = ratio * total;
+      el.currentTime = targetTime;
+      setCurrentTime(targetTime);
+    },
+    [duration]
+  );
+
+  const handleScrubPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsScrubbing(true);
+    seekFromClientX(e.clientX);
+    revealControls();
+  };
+
+  const handleScrubPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const track = scrubTrackRef.current;
+    if (track) {
+      const rect = track.getBoundingClientRect();
+      if (rect.width > 0) {
+        setHoverPercent(
+          Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * 100
+        );
+      }
+    }
+    if (isScrubbing) seekFromClientX(e.clientX);
+  };
+
+  const handleScrubPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isScrubbing) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsScrubbing(false);
+    scheduleHideControls();
+  };
+
+  // PiP Dragging (glides smoothly & snaps strictly to nearest viewport border)
+  const handlePipDragDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isPip || isFullscreen) return;
+    if (
+      (e.target as HTMLElement).closest("[data-pip-action='true']") ||
+      (e.target as HTMLElement).closest("[data-pip-resize='true']")
+    ) {
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerX: e.clientX,
+      pointerY: e.clientY,
+      startRect: pipRectRef.current,
+      moved: false,
+    };
+    setInteractionMode("dragging");
+  };
+
+  const handlePipDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag) return;
+    const dx = e.clientX - drag.pointerX;
+    const dy = e.clientY - drag.pointerY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.min(
+      Math.max(EDGE_MARGIN, drag.startRect.x + dx),
+      Math.max(EDGE_MARGIN, vw - drag.startRect.width - EDGE_MARGIN)
+    );
+    const y = Math.min(
+      Math.max(EDGE_MARGIN, drag.startRect.y + dy),
+      Math.max(EDGE_MARGIN, vh - drag.startRect.height - EDGE_MARGIN)
+    );
+    setPipRect((prev) => ({ ...prev, x, y }));
+  };
+
+  const handlePipDragUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    setInteractionMode("idle");
+    if (!drag.moved) return;
+    setPipRect(
+      snapRectToNearestBorder(
+        pipRectRef.current,
+        window.innerWidth,
+        window.innerHeight
+      )
+    );
+  };
+
+  // PiP 8-Handle Edge & Corner Resizing (exact 16:9 ratio, anchors opposite edge)
+  const handleResizeDown =
+    (edge: ResizeEdge) => (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      resizeStateRef.current = {
+        edge,
+        pointerX: e.clientX,
+        pointerY: e.clientY,
+        startRect: pipRectRef.current,
+      };
+      setInteractionMode("resizing");
+    };
+
+  const handleResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const rz = resizeStateRef.current;
+    if (!rz) return;
+    e.stopPropagation();
+    const dx = e.clientX - rz.pointerX;
+    const dy = e.clientY - rz.pointerY;
+    const { startRect, edge } = rz;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let desiredWidth = startRect.width;
+    if (edge === "e" || edge === "se" || edge === "ne") {
+      desiredWidth = startRect.width + dx;
+    } else if (edge === "w" || edge === "sw" || edge === "nw") {
+      desiredWidth = startRect.width - dx;
+    } else if (edge === "s") {
+      desiredWidth = ((startRect.height + dy) * 16) / 9;
+    } else if (edge === "n") {
+      desiredWidth = ((startRect.height - dy) * 16) / 9;
+    }
+
+    const { width, height } = clampPipSize(desiredWidth, vw, vh);
+    let x = startRect.x;
+    let y = startRect.y;
+    if (edge.includes("w")) x = startRect.x + (startRect.width - width);
+    if (edge.includes("n")) y = startRect.y + (startRect.height - height);
+
+    const minX = EDGE_MARGIN;
+    const maxX = Math.max(minX, vw - width - EDGE_MARGIN);
+    const minY = Math.min(
+      TOP_SAFE_MARGIN,
+      Math.max(EDGE_MARGIN, vh - height - EDGE_MARGIN)
+    );
+    const maxY = Math.max(minY, vh - height - EDGE_MARGIN);
+
+    setPipRect({
+      x: Math.min(maxX, Math.max(minX, x)),
+      y: Math.min(maxY, Math.max(minY, y)),
+      width,
+      height,
+    });
+  };
+
+  const handleResizeUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeStateRef.current) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    resizeStateRef.current = null;
+    setInteractionMode("idle");
+    setPipRect(
+      snapRectToNearestBorder(
+        pipRectRef.current,
+        window.innerWidth,
+        window.innerHeight
+      )
+    );
+  };
+
+  const handleInlineSurfaceClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (isPip && !isFullscreen) return;
+    if (speedMenuOpen) {
+      setSpeedMenuOpen(false);
+      return;
+    }
+    if ((e.target as HTMLElement).closest("[data-player-controls='true']")) {
+      return;
+    }
+    togglePlayPause();
+  };
+
+  const playedPercent = useMemo(() => {
+    if (duration <= 0) return 0;
+    return Math.min(100, Math.max(0, (currentTime / duration) * 100));
+  }, [currentTime, duration]);
+
+  const bufferedPercent = useMemo(() => {
+    if (duration <= 0) return 0;
+    return Math.min(100, Math.max(playedPercent, (bufferedEnd / duration) * 100));
+  }, [bufferedEnd, duration, playedPercent]);
+
+  if (!lecture) return null;
+
+  // Hide until inline dock has measured when in inline mode (avoids 1-frame flash at 0,0)
+  if (!isPip && !isFullscreen && !glide && !inlineDocRect) {
+    return null;
+  }
+
+  const effectiveVolume = isMuted ? 0 : volume;
+  const hoverPreviewTime =
+    hoverPercent !== null && duration > 0
+      ? (hoverPercent / 100) * duration
+      : null;
+  const showChrome =
+    controlsVisible || !isPlaying || speedMenuOpen || isScrubbing;
+  const showPauseOverlay = !isPlaying && !isBuffering && !isPip;
+  const showPipChrome = isPip && !isFullscreen;
+
+  // Compute exact frame style for Fullscreen / Gliding / PiP / Inline Document-Anchored
+  let frameStyle: CSSProperties;
+  if (isFullscreen) {
+    frameStyle = {
+      position: "fixed",
+      left: 0,
+      top: 0,
+      width: "100vw",
+      height: "100vh",
+      zIndex: 90,
+      borderRadius: 0,
+    };
+  } else if (glide) {
+    frameStyle = {
+      position: "fixed",
+      left: `${glide.rect.x}px`,
+      top: `${glide.rect.y}px`,
+      width: `${glide.rect.width}px`,
+      height: `${glide.rect.height}px`,
+      zIndex: 80,
+      transition: glide.animating
+        ? `left ${GLIDE_MS}ms ${GLIDE_EASING}, top ${GLIDE_MS}ms ${GLIDE_EASING}, width ${GLIDE_MS}ms ${GLIDE_EASING}, height ${GLIDE_MS}ms ${GLIDE_EASING}`
+        : "none",
+    };
+  } else if (isPip) {
+    frameStyle = {
+      position: "fixed",
+      left: `${pipRect.x}px`,
+      top: `${pipRect.y}px`,
+      width: `${pipRect.width}px`,
+      height: `${pipRect.height}px`,
+      zIndex: 80,
+      transition:
+        interactionMode === "idle"
+          ? `left 220ms ${GLIDE_EASING}, top 220ms ${GLIDE_EASING}, width 220ms ${GLIDE_EASING}, height 220ms ${GLIDE_EASING}`
+          : "none",
+    };
+  } else {
+    frameStyle = {
+      position: "absolute",
+      left: `${inlineDocRect!.x}px`,
+      top: `${inlineDocRect!.y}px`,
+      width: `${inlineDocRect!.width}px`,
+      height: `${inlineDocRect!.height}px`,
+      zIndex: 20,
+    };
+  }
+
+  return (
+    <div
+      ref={frameRef}
+      style={frameStyle}
+      role={showPipChrome ? "dialog" : undefined}
+      aria-label={
+        showPipChrome ? `Picture in picture: ${lecture.title}` : undefined
+      }
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={handlePipDragDown}
+      onPointerMove={handlePipDragMove}
+      onPointerUp={handlePipDragUp}
+      onMouseMove={!showPipChrome ? revealControls : undefined}
+      onMouseLeave={
+        !showPipChrome
+          ? () => {
+              setHoverPercent(null);
+              if (isPlaying && !speedMenuOpen && !isScrubbing) {
+                setControlsVisible(false);
+              }
+            }
+          : undefined
+      }
+      onClick={handleInlineSurfaceClick}
+      onDoubleClick={
+        !showPipChrome
+          ? (e) => {
+              if (
+                (e.target as HTMLElement).closest(
+                  "[data-player-controls='true']"
+                )
+              ) {
+                return;
+              }
+              void toggleFullscreen();
+            }
+          : undefined
+      }
+      className={`qoncepto-player-frame group/player group/pip overflow-hidden bg-black select-none ${
+        isFullscreen
+          ? "rounded-none"
+          : showPipChrome
+            ? `rounded-2xl touch-none ring-1 ring-white/20 ${
+                interactionMode === "dragging"
+                  ? "cursor-grabbing shadow-[0_30px_70px_-8px_rgba(15,23,42,0.7)]"
+                  : interactionMode === "resizing"
+                    ? "shadow-[0_24px_60px_-10px_rgba(15,23,42,0.55)]"
+                    : "cursor-grab shadow-[0_24px_60px_-10px_rgba(15,23,42,0.55)]"
+              }`
+            : `rounded-2xl ring-1 ring-slate-900/15 shadow-[0_18px_48px_-14px_rgba(15,23,42,0.35)] ${
+                !showChrome && isPlaying ? "cursor-none" : "cursor-pointer"
+              }`
+      }`}
+    >
+      {/* 8 Edge & Corner Dynamic Resize Handles (PiP mode only) */}
+      {showPipChrome &&
+        RESIZE_HANDLES.map(({ edge, cls }) => (
+          <div
+            key={edge}
+            data-pip-resize="true"
+            onPointerDown={handleResizeDown(edge)}
+            onPointerMove={handleResizeMove}
+            onPointerUp={handleResizeUp}
+            className={`absolute z-40 ${cls}`}
+          />
+        ))}
+
+      {/* Single Persistent <video> Element (Never unmounts across Inline <-> PiP <-> Route changes) */}
+      {isVideoLoading ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090B10] text-slate-300 text-xs">
+          <Loader2 className="h-7 w-7 animate-spin text-[#FACC15]" />
+          {!showPipChrome && (
+            <span className="font-medium tracking-wide text-slate-300">
+              Authorizing protected stream...
+            </span>
+          )}
+        </div>
+      ) : videoError ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090B10] px-6 text-center">
+          <AlertCircle className="h-7 w-7 text-amber-400" />
+          <p className="max-w-sm text-xs sm:text-sm leading-relaxed text-slate-300">
+            {videoError}
+          </p>
+          <button
+            type="button"
+            data-player-controls="true"
+            data-pip-action="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              setReloadNonce((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#FACC15] hover:bg-[#FDE047] px-4 py-2 text-xs font-bold text-slate-950 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry Stream</span>
+          </button>
+        </div>
+      ) : (
+        <>
+          <video
+            ref={videoRef}
+            playsInline
+            poster={lecture.posterUrl || undefined}
+            crossOrigin="use-credentials"
+            controlsList="nodownload noremoteplayback"
+            disablePictureInPicture
+            onContextMenu={(e) => e.preventDefault()}
+            onLoadedMetadata={(e) => {
+              const el = e.currentTarget;
+              if (Number.isFinite(el.duration) && el.duration > 0) {
+                setDuration(el.duration);
+              }
+              el.playbackRate = playbackRate;
+              el.volume = volume;
+              el.muted = isMuted;
+              if (videoStreamUrl) {
+                attemptAutoPlay(el, videoStreamUrl);
+              }
+            }}
+            onDurationChange={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) setDuration(d);
+            }}
+            onTimeUpdate={(e) => {
+              if (isScrubbing) return;
+              const el = e.currentTarget;
+              setCurrentTime(el.currentTime);
+              if (el.buffered.length > 0) {
+                setBufferedEnd(el.buffered.end(el.buffered.length - 1));
+              }
+            }}
+            onProgress={(e) => {
+              const el = e.currentTarget;
+              if (el.buffered.length > 0) {
+                setBufferedEnd(el.buffered.end(el.buffered.length - 1));
+              }
+            }}
+            onPlay={() => {
+              setIsPlaying(true);
+              setIsBuffering(false);
+            }}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => {
+              setIsPlaying(false);
+              setControlsVisible(true);
+            }}
+            onWaiting={() => setIsBuffering(true)}
+            onPlaying={() => setIsBuffering(false)}
+            onCanPlay={() => setIsBuffering(false)}
+            className={`w-full h-full object-contain bg-black ${
+              showPipChrome ? "pointer-events-none" : ""
+            }`}
+          />
+
+          {/* Dynamic Moving Forensic Watermark */}
+          <div
+            style={{
+              top: `${watermarkPos.top}%`,
+              left: `${watermarkPos.left}%`,
+            }}
+            className={`pointer-events-none absolute z-10 rounded bg-black/35 font-mono select-none transition-all duration-700 ${
+              showPipChrome
+                ? "px-1.5 py-0.5 text-white/35 text-[9px]"
+                : "px-2.5 py-0.5 text-white/40 text-[10px]"
+            }`}
+          >
+            {lecture.studentEmail || lecture.studentName || "Qoncepto"}
+            {!showPipChrome && watermarkTime ? ` · ${watermarkTime}` : ""}
+          </div>
+
+          {/* Buffering Spinner */}
+          {isBuffering && isPlaying && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+              <div
+                className={
+                  showPipChrome
+                    ? ""
+                    : "rounded-full bg-black/55 p-3.5 backdrop-blur-xs"
+                }
+              >
+                <Loader2
+                  className={`animate-spin text-[#FACC15] ${
+                    showPipChrome ? "h-6 w-6" : "h-7 w-7"
+                  }`}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* COMPACT PIP OVERLAY CHROME                                     */}
+          {/* ============================================================== */}
+          {showPipChrome ? (
+            <>
+              {/* Top Drag & Action Bar */}
+              <div className="absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3 pt-2.5 pb-6 flex items-center justify-between gap-2 opacity-0 group-hover/pip:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+                <div className="flex items-center gap-1.5 min-w-0 text-white/90">
+                  <GripHorizontal className="h-3.5 w-3.5 text-white/55 shrink-0" />
+                  <span className="text-[11px] font-semibold truncate">
+                    {lecture.topicNumber} · {lecture.title}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-pip-action="true"
+                    onClick={handleRestoreFromPip}
+                    title="Return to full player"
+                    aria-label="Return to full player"
+                    className="h-7 w-7 rounded-full bg-black/45 hover:bg-[#FACC15] text-white hover:text-slate-950 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-pip-action="true"
+                    onClick={() => player?.closePlayer()}
+                    title="Close Picture-in-Picture"
+                    aria-label="Close Picture-in-Picture"
+                    className="h-7 w-7 rounded-full bg-black/45 hover:bg-rose-500 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Bottom Mini Controls + Golden Progress Bar */}
+              <div className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-7 pb-2.5 px-3 opacity-0 group-hover/pip:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+                <div
+                  data-pip-action="true"
+                  onClick={(e) => {
+                    const el = videoRef.current;
+                    if (!el || duration <= 0) return;
+                    const box = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.min(
+                      1,
+                      Math.max(0, (e.clientX - box.left) / box.width)
+                    );
+                    el.currentTime = ratio * duration;
+                    setCurrentTime(ratio * duration);
+                  }}
+                  className="w-full h-3 flex items-center cursor-pointer mb-1.5"
+                >
+                  <div className="w-full h-[3.5px] rounded-full bg-white/25 overflow-hidden">
+                    <div
+                      style={{
+                        width: `${playedPercent}%`,
+                        background:
+                          "linear-gradient(90deg, #D97706 0%, #F59E0B 40%, #FACC15 80%, #FEF08A 100%)",
+                      }}
+                      className="h-full rounded-full"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-pip-action="true"
+                      onClick={toggleMute}
+                      aria-label={isMuted ? "Unmute" : "Mute"}
+                      className="h-7 w-7 rounded-full flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      {effectiveVolume === 0 ? (
+                        <VolumeX className="h-3.5 w-3.5" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <span className="font-mono text-[10px] text-white/80 tabular-nums">
+                      {formatVideoTime(currentTime)} /{" "}
+                      {formatVideoTime(duration)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-pip-action="true"
+                      onClick={() => skipBy(-SKIP_SECONDS)}
+                      aria-label="Rewind 5 seconds"
+                      className="h-7 w-7 rounded-full flex items-center justify-center text-white/85 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-pip-action="true"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? "Pause" : "Play"}
+                      className="h-8 w-8 rounded-full border border-white/85 hover:border-[#FACC15] bg-black/40 text-white hover:text-[#FEF08A] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-3.5 w-3.5 fill-current" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5 fill-current translate-x-[1px]" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      data-pip-action="true"
+                      onClick={() => skipBy(SKIP_SECONDS)}
+                      aria-label="Forward 5 seconds"
+                      className="h-7 w-7 rounded-full flex items-center justify-center text-white/85 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Slim always-visible bottom yellow progress hairline when not hovering */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] bg-white/15 group-hover/pip:opacity-0 transition-opacity duration-150">
+                <div
+                  style={{
+                    width: `${playedPercent}%`,
+                    background:
+                      "linear-gradient(90deg, #F59E0B 0%, #FACC15 100%)",
+                  }}
+                  className="h-full"
+                />
+              </div>
+            </>
+          ) : (
+            /* ============================================================== */
+            /* FULL INLINE / FULLSCREEN CINEMA CONTROLS                       */
+            /* ============================================================== */
+            <>
+              {/* Quick -5s / +5s Visual Skip Feedback Pill */}
+              {skipFeedback && (
+                <div
+                  key={skipFeedback.seq}
+                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 rounded-full bg-black/65 border border-[#FACC15]/40 px-3.5 py-2 text-xs font-bold text-[#FEF08A] backdrop-blur-md shadow-lg ${
+                    skipFeedback.direction === "back"
+                      ? "left-8 sm:left-14"
+                      : "right-8 sm:right-14"
+                  }`}
+                >
+                  <span>
+                    {skipFeedback.direction === "back"
+                      ? `-${SKIP_SECONDS}s`
+                      : `+${SKIP_SECONDS}s`}
+                  </span>
+                </div>
+              )}
+
+              {/* Top Minimal Gradient Bar */}
+              <div
+                data-player-controls="true"
+                className={`pointer-events-none absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/65 via-black/20 to-transparent px-4 sm:px-5 pt-3.5 pb-8 flex items-center justify-between gap-3 transition-opacity duration-200 ${
+                  showChrome ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-2 min-w-0 text-white/95 transition-opacity duration-250 ${
+                    isPlaying ? "opacity-100" : "opacity-0"
+                  }`}
+                >
+                  <PlayCircle className="h-4 w-4 text-[#FACC15] shrink-0" />
+                  <span className="text-xs sm:text-[13px] font-semibold tracking-tight truncate drop-shadow-xs">
+                    {lecture.topicNumber} · {lecture.title}
+                  </span>
+                </div>
+
+                {lecture.nextLecture && (
+                  <Link
+                    href={lecture.nextLecture.href}
+                    title={`Next lecture: ${lecture.nextLecture.title}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`inline-flex items-center gap-1.5 rounded-full bg-black/55 hover:bg-[#FACC15] border border-white/20 hover:border-[#FACC15] px-3 py-1.5 text-[11px] font-semibold text-white/95 hover:text-slate-950 backdrop-blur-md shadow-sm transition-all shrink-0 ${
+                      showChrome ? "pointer-events-auto" : "pointer-events-none"
+                    }`}
+                  >
+                    <span>Next Lecture</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                )}
+              </div>
+
+              {/* Paused Bottom Dark Vignette Scrim */}
+              <div
+                aria-hidden="true"
+                style={{
+                  background:
+                    "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.72) 36%, rgba(0,0,0,0.32) 68%, rgba(0,0,0,0) 100%)",
+                }}
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[62%] z-20 transition-opacity duration-350 ease-out ${
+                  showPauseOverlay ? "opacity-100" : "opacity-0"
+                }`}
+              />
+
+              {/* Bottom Cinematic Controls */}
+              <div
+                data-player-controls="true"
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-10 pb-3 sm:pb-4 px-3.5 sm:px-5 transition-all duration-200 ${
+                  showChrome
+                    ? "opacity-100 translate-y-0 pointer-events-auto"
+                    : "opacity-0 translate-y-1.5 pointer-events-none"
+                }`}
+              >
+                {/* Paused Title Overlay */}
+                <div
+                  aria-hidden={!showPauseOverlay}
+                  className={`pointer-events-none mb-2.5 sm:mb-3 px-0.5 max-w-2xl transform-gpu transition-all ${
+                    showPauseOverlay
+                      ? "opacity-100 translate-y-0 duration-320 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                      : "opacity-0 translate-y-4 duration-220 ease-in"
+                  }`}
+                >
+                  <h2
+                    style={{
+                      backgroundImage:
+                        "linear-gradient(90deg, rgba(255,255,255,1) 0%, rgba(255,255,255,0.92) 32%, rgba(255,255,255,0.45) 72%, rgba(255,255,255,0.12) 100%)",
+                      WebkitBackgroundClip: "text",
+                      backgroundClip: "text",
+                      color: "transparent",
+                    }}
+                    className="inline-block max-w-full text-lg sm:text-xl md:text-2xl font-bold tracking-tight leading-snug truncate"
+                  >
+                    {lecture.title}
+                  </h2>
+                </div>
+
+                {/* Row 1: Elapsed Time — Golden Scrub Bar — Duration */}
+                <div className="flex items-center gap-3 mb-2.5 sm:mb-3">
+                  <span className="text-[11px] sm:text-xs font-semibold text-white/95 tabular-nums min-w-[38px] sm:min-w-[44px] text-left">
+                    {formatVideoTime(currentTime)}
+                  </span>
+
+                  <div
+                    ref={scrubTrackRef}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Seek video timeline"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.floor(duration)}
+                    aria-valuenow={Math.floor(currentTime)}
+                    onPointerDown={handleScrubPointerDown}
+                    onPointerMove={handleScrubPointerMove}
+                    onPointerUp={handleScrubPointerUp}
+                    onPointerLeave={() => {
+                      if (!isScrubbing) setHoverPercent(null);
+                    }}
+                    className="group/scrub relative flex-1 h-5 flex items-center cursor-pointer touch-none"
+                  >
+                    {hoverPreviewTime !== null && hoverPercent !== null && (
+                      <div
+                        style={{ left: `${hoverPercent}%` }}
+                        className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-black/85 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-[#FEF08A] tabular-nums shadow-md"
+                      >
+                        {formatVideoTime(hoverPreviewTime)}
+                      </div>
+                    )}
+
+                    <div className="relative w-full h-[4px] group-hover/scrub:h-[6px] rounded-full bg-white/25 overflow-hidden transition-[height] duration-150">
+                      <div
+                        style={{ width: `${bufferedPercent}%` }}
+                        className="absolute inset-y-0 left-0 bg-white/35 rounded-full"
+                      />
+                      <div
+                        style={{
+                          width: `${playedPercent}%`,
+                          background:
+                            "linear-gradient(90deg, #D97706 0%, #F59E0B 35%, #FACC15 75%, #FEF08A 100%)",
+                        }}
+                        className="absolute inset-y-0 left-0 rounded-full shadow-[0_0_10px_rgba(250,204,21,0.55)]"
+                      />
+                      {duration > 0 &&
+                        lecture.chapters &&
+                        lecture.chapters.map((chapter, idx) => {
+                          const pct = Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              (chapter.time_seconds / duration) * 100
+                            )
+                          );
+                          return (
+                            <span
+                              key={`${chapter.time_seconds}-${idx}`}
+                              style={{ left: `${pct}%` }}
+                              className="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-black/55"
+                            />
+                          );
+                        })}
+                    </div>
+
+                    <span
+                      style={{ left: `${playedPercent}%` }}
+                      className={`pointer-events-none absolute -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-[#FEF08A] ring-2 ring-[#F59E0B] shadow-[0_0_12px_rgba(250,204,21,0.85)] transition-transform duration-150 ${
+                        isScrubbing
+                          ? "scale-115"
+                          : "scale-85 group-hover/scrub:scale-110"
+                      }`}
+                    />
+                  </div>
+
+                  <span className="text-[11px] sm:text-xs font-medium text-white/75 tabular-nums min-w-[38px] sm:min-w-[44px] text-right">
+                    {formatVideoTime(duration)}
+                  </span>
+                </div>
+
+                {/* Row 2: 3-Zone Balanced Control Strip */}
+                <div className="grid grid-cols-3 items-center gap-2">
+                  {/* Left: Volume */}
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
+                      title={
+                        isMuted || volume === 0 ? "Unmute (M)" : "Mute (M)"
+                      }
+                      className="h-8 w-8 rounded-full flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                    >
+                      {effectiveVolume === 0 ? (
+                        <VolumeX className="h-[18px] w-[18px]" />
+                      ) : effectiveVolume < 0.5 ? (
+                        <Volume1 className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Volume2 className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+
+                    <div className="hidden sm:flex items-center w-20 md:w-24 relative h-5">
+                      <div className="relative w-full h-[3.5px] rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          style={{
+                            width: `${Math.round(effectiveVolume * 100)}%`,
+                            background:
+                              "linear-gradient(90deg, #F59E0B 0%, #FACC15 70%, #FEF08A 100%)",
+                          }}
+                          className="h-full rounded-full"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Volume"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={effectiveVolume}
+                        onChange={(e) =>
+                          handleVolumeChange(Number(e.target.value))
+                        }
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Center: -5s | Play/Pause | +5s */}
+                  <div className="flex items-center justify-center gap-3 sm:gap-5">
+                    <button
+                      type="button"
+                      onClick={() => skipBy(-SKIP_SECONDS)}
+                      aria-label={`Rewind ${SKIP_SECONDS} seconds`}
+                      title={`Rewind ${SKIP_SECONDS}s (Left Arrow)`}
+                      className="h-9 w-9 sm:h-10 sm:w-10 rounded-full flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <SkipBack5Icon className="h-7 w-7 sm:h-8 sm:w-8" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? "Pause lecture" : "Play lecture"}
+                      title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+                      className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border-2 border-white/90 hover:border-[#FACC15] bg-black/35 hover:bg-[#FACC15]/15 text-white hover:text-[#FEF08A] flex items-center justify-center shadow-[0_0_20px_rgba(0,0,0,0.4)] active:scale-95 transition-all cursor-pointer"
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-5 w-5 fill-current" />
+                      ) : (
+                        <Play className="h-5 w-5 fill-current translate-x-[1.5px]" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => skipBy(SKIP_SECONDS)}
+                      aria-label={`Forward ${SKIP_SECONDS} seconds`}
+                      title={`Forward ${SKIP_SECONDS}s (Right Arrow)`}
+                      className="h-9 w-9 sm:h-10 sm:w-10 rounded-full flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <SkipForward5Icon className="h-7 w-7 sm:h-8 sm:w-8" />
+                    </button>
+                  </div>
+
+                  {/* Right: Speed | HD | PiP | Theater | Fullscreen */}
+                  <div className="flex items-center justify-end gap-1 sm:gap-2">
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setSpeedMenuOpen((prev) => !prev)}
+                        aria-label="Playback speed"
+                        aria-expanded={speedMenuOpen}
+                        title="Playback speed"
+                        className={`h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                          playbackRate !== 1 || speedMenuOpen
+                            ? "bg-[#FACC15]/20 text-[#FEF08A] border border-[#FACC15]/45"
+                            : "text-white/90 hover:text-[#FACC15] hover:bg-white/10 border border-transparent"
+                        }`}
+                      >
+                        <Gauge className="h-3.5 w-3.5 hidden sm:block" />
+                        <span>{playbackRate}x</span>
+                      </button>
+
+                      {speedMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label="Select playback speed"
+                          className="absolute right-0 bottom-11 w-32 rounded-xl bg-[#0F1219]/95 border border-white/15 p-1.5 shadow-2xl backdrop-blur-xl z-40"
+                        >
+                          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white/45 border-b border-white/10 mb-1">
+                            Speed
+                          </div>
+                          {PLAYBACK_SPEEDS.map((rate) => {
+                            const isSelected = playbackRate === rate;
+                            return (
+                              <button
+                                key={rate}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={isSelected}
+                                onClick={() => {
+                                  setPlaybackRate(rate);
+                                  setSpeedMenuOpen(false);
+                                  revealControls();
+                                }}
+                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-[#FACC15]/20 text-[#FEF08A]"
+                                    : "text-white/80 hover:bg-white/10 hover:text-white"
+                                }`}
+                              >
+                                <span>
+                                  {rate === 1 ? "Normal (1x)" : `${rate}x`}
+                                </span>
+                                {isSelected && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#FACC15]" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled
+                      aria-label="Adaptive quality disabled"
+                      title="Adaptive bitrate quality — coming soon"
+                      className="hidden sm:inline-flex h-6 px-1.5 rounded border border-white/25 bg-white/5 text-[9.5px] font-extrabold tracking-wider text-white/35 items-center justify-center cursor-not-allowed"
+                    >
+                      HD
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleEnterPip()}
+                      aria-label="Picture-in-Picture mode"
+                      title="Picture-in-Picture (glide to corner)"
+                      className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <PictureInPicture2 className="h-[18px] w-[18px]" />
+                    </button>
+
+                    {activeDock?.onToggleTheaterMode && !isFullscreen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          activeDock.onToggleTheaterMode?.();
+                          revealControls();
+                        }}
+                        aria-label={
+                          isTheaterMode
+                            ? "Exit wide theater view"
+                            : "Wide theater view"
+                        }
+                        title={
+                          isTheaterMode ? "Default size" : "Wide theater size"
+                        }
+                        className={`hidden md:inline-flex h-8 w-8 rounded-lg items-center justify-center transition-colors cursor-pointer ${
+                          isTheaterMode
+                            ? "text-[#FACC15] bg-[#FACC15]/15"
+                            : "text-white/85 hover:text-[#FACC15] hover:bg-white/10"
+                        }`}
+                      >
+                        <RectangleHorizontal className="h-[18px] w-[18px]" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void toggleFullscreen()}
+                      aria-label={
+                        isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
+                      }
+                      title={
+                        isFullscreen ? "Exit Fullscreen (F)" : "Fullscreen (F)"
+                      }
+                      className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-white/90 hover:text-[#FACC15] hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      {isFullscreen ? (
+                        <Minimize2 className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Maximize2 className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

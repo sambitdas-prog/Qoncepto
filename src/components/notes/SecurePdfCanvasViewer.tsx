@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bookmark,
@@ -43,10 +43,9 @@ interface PageMeta {
 }
 
 const MIN_ZOOM = 0.7;
-const MAX_ZOOM = 1.75;
+const MAX_ZOOM = 2.0;
 const ZOOM_STEP = 0.15;
 const MAX_SHEET_WIDTH = 660;
-const PAGE_GAP_PX = 24; // matches space-y-6
 const PDF_WORKER_URL = "/pdfjs/pdf.worker.min.mjs";
 
 interface LazyPdfSheetProps {
@@ -81,7 +80,7 @@ function LazyPdfSheet({
   const [isRendered, setIsRendered] = useState(false);
 
   const aspectRatio = meta.height > 0 ? meta.height / meta.width : 1.414;
-  const cssWidth = Math.max(240, Math.round(sheetWidth));
+  const cssWidth = Math.max(240, Math.round(sheetWidth * zoom));
   const cssHeight = Math.round(cssWidth * aspectRatio);
 
   // Lazy mount/unmount near viewport (640px buffer) + active page tracking
@@ -146,13 +145,13 @@ function LazyPdfSheet({
 
         const baseViewport = pageProxy.getViewport({ scale: 1 });
         const displayScale = cssWidth / baseViewport.width;
+        const maxDpr = cssWidth > 1000 ? 2 : 3;
         const dpr = Math.min(
           typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
-          2.25
+          maxDpr
         );
-        const zoomOversample = Math.min(Math.max(1, zoom), 1.6);
         const viewport = pageProxy.getViewport({
-          scale: displayScale * dpr * zoomOversample,
+          scale: displayScale * dpr,
         });
 
         const context = canvas.getContext("2d", { alpha: false });
@@ -160,8 +159,8 @@ function LazyPdfSheet({
 
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
-        canvas.style.width = "100%";
-        canvas.style.height = "auto";
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
 
         context.fillStyle = "#ffffff";
         context.fillRect(0, 0, canvas.width, canvas.height);
@@ -231,7 +230,7 @@ function LazyPdfSheet({
         }
       }
     };
-  }, [pdfDoc, meta.pageNumber, cssWidth, zoom, shouldRender, watermarkText]);
+  }, [pdfDoc, meta.pageNumber, cssWidth, cssHeight, shouldRender, watermarkText]);
 
   return (
     <div
@@ -293,6 +292,33 @@ export function SecurePdfCanvasViewer({
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [sheetWidth, setSheetWidth] = useState(MAX_SHEET_WIDTH);
+  const shieldHoldTimerRef = useRef<number | null>(null);
+  const isShieldedRef = useRef(false);
+
+  // Sub-frame (<2ms) GPU-composited blur applied ONLY to the viewport-clipped PDF viewing pane
+  // (NOT the 15,000px multi-canvas inner stack and with NO fullscreen backdrop-filter stall),
+  // so Chrome commits the blurred frame to DWM before OS Snipping Tool (PrtSc) freezes the screen.
+  const applyShieldNow = useCallback((active: boolean) => {
+    const pane = scrollContainerRef.current;
+    isShieldedRef.current = active;
+    if (!pane) return;
+    if (active) {
+      pane.style.transition = "none";
+      pane.style.filter = "blur(14px)";
+    } else {
+      pane.style.transition = "filter 160ms ease-out";
+      pane.style.filter = "blur(0px)";
+    }
+  }, []);
+
+  const dismissShieldNow = useCallback(() => {
+    if (!isShieldedRef.current) return;
+    if (shieldHoldTimerRef.current !== null) {
+      window.clearTimeout(shieldHoldTimerRef.current);
+      shieldHoldTimerRef.current = null;
+    }
+    applyShieldNow(false);
+  }, [applyShieldNow]);
 
   const handleScrollContainerRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -332,18 +358,129 @@ export function SecurePdfCanvasViewer({
     return () => observer.disconnect();
   }, [scrollRootEl, isFocusMode]);
 
-  // Silently intercept Save (Ctrl/Cmd+S) and Print (Ctrl/Cmd+P)
+  // Instant Viewport-Only Privacy Blur:
+  // Blurs ONLY the PDF viewing pane synchronously (<2ms GPU compositor pass) on focus loss
+  // (Windows PrtSc / Snipping Tool / external capture apps), tab switch, beforeprint,
+  // or screenshot modifier/key press. Stays blurred until user returns focus or clicks back in.
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ["s", "p"].includes(e.key.toLowerCase())) {
-        e.preventDefault();
-        e.stopPropagation();
+    const clearHoldTimer = () => {
+      if (shieldHoldTimerRef.current !== null) {
+        window.clearTimeout(shieldHoldTimerRef.current);
+        shieldHoldTimerRef.current = null;
       }
     };
+
+    const engageShield = (holdMs?: number) => {
+      applyShieldNow(true);
+      if (holdMs && holdMs > 0) {
+        clearHoldTimer();
+        shieldHoldTimerRef.current = window.setTimeout(() => {
+          shieldHoldTimerRef.current = null;
+          if (document.hasFocus() && !document.hidden) {
+            applyShieldNow(false);
+          }
+        }, holdMs);
+      }
+    };
+
+    const handleWindowBlur = () => {
+      engageShield();
+    };
+
+    const handleWindowFocus = () => {
+      if (!document.hidden && shieldHoldTimerRef.current === null) {
+        applyShieldNow(false);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        engageShield();
+      } else if (document.hasFocus() && shieldHoldTimerRef.current === null) {
+        applyShieldNow(false);
+      }
+    };
+
+    const handleBeforePrint = () => {
+      engageShield();
+    };
+
+    const handleAfterPrint = () => {
+      if (document.hasFocus() && !document.hidden) {
+        clearHoldTimer();
+        applyShieldNow(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key;
+      const lowerKey = key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const isTypingInInput = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.isContentEditable)
+      );
+
+      // Intercept Save / Print / PrintScreen / Win(Meta) / Cmd / Ctrl+Shift immediately
+      if (
+        key === "PrintScreen" ||
+        e.code === "PrintScreen" ||
+        key === "Meta" ||
+        key === "OS" ||
+        e.metaKey ||
+        ((e.ctrlKey || e.metaKey) && ["s", "p"].includes(lowerKey)) ||
+        (e.ctrlKey && e.shiftKey)
+      ) {
+        if (
+          key === "PrintScreen" ||
+          e.code === "PrintScreen" ||
+          ((e.ctrlKey || e.metaKey) && ["s", "p"].includes(lowerKey))
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        engageShield(2200);
+        return;
+      }
+
+      // Outside search inputs, pressing Shift (first key of Win+Shift+S / Cmd+Shift+4) also pre-blurs
+      if (!isTypingInInput && (key === "Shift" || key === "Alt")) {
+        engageShield(1800);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (
+        e.key === "PrintScreen" ||
+        e.code === "PrintScreen" ||
+        e.key === "Meta" ||
+        e.key === "OS"
+      ) {
+        engageShield(2200);
+      }
+    };
+
+    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("focus", handleWindowFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("beforeprint", handleBeforePrint);
+    window.addEventListener("afterprint", handleAfterPrint);
     window.addEventListener("keydown", handleKeyDown, { capture: true });
-    return () =>
+    window.addEventListener("keyup", handleKeyUp, { capture: true });
+
+    return () => {
+      clearHoldTimer();
+      window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("focus", handleWindowFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("beforeprint", handleBeforePrint);
+      window.removeEventListener("afterprint", handleAfterPrint);
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, []);
+      window.removeEventListener("keyup", handleKeyUp, { capture: true });
+    };
+  }, [applyShieldNow]);
 
   // Load PDF document in-memory via PDF.js (never creates a downloadable blob URL)
   useEffect(() => {
@@ -452,15 +589,6 @@ export function SecurePdfCanvasViewer({
 
   const totalPages = pagesMeta.length;
 
-  const totalUnscaledHeight = useMemo(() => {
-    if (pagesMeta.length === 0) return 0;
-    const sheetsSum = pagesMeta.reduce((acc, m) => {
-      const ratio = m.height > 0 ? m.height / m.width : 1.414;
-      return acc + Math.round(sheetWidth * ratio);
-    }, 0);
-    return sheetsSum + (pagesMeta.length - 1) * PAGE_GAP_PX;
-  }, [pagesMeta, sheetWidth]);
-
   const handlePageVisible = useCallback(
     (pageNumber: number) => {
       setCurrentPage(pageNumber);
@@ -509,79 +637,90 @@ export function SecurePdfCanvasViewer({
 
   return (
     <div
-      ref={handleScrollContainerRef}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ WebkitOverflowScrolling: "touch" }}
-      className="relative flex-1 min-w-0 overflow-y-auto overflow-x-auto bg-[#F4F5F7] px-4 sm:px-10 py-8 select-none print:hidden"
+      className="relative flex-1 min-w-0 flex overflow-hidden bg-[#F4F5F7] select-none print:hidden"
     >
-      {/* Optional locked lecture video surface (only rendered when topic has a video) */}
-      {topSlot}
+      {/* Viewport-clipped GPU-promoted viewing pane — ONLY this pane blurs in <2ms on capture */}
+      <div
+        ref={handleScrollContainerRef}
+        onPointerDown={dismissShieldNow}
+        onMouseMove={() => {
+          if (
+            isShieldedRef.current &&
+            document.hasFocus() &&
+            !document.hidden &&
+            shieldHoldTimerRef.current === null
+          ) {
+            applyShieldNow(false);
+          }
+        }}
+        style={{
+          WebkitOverflowScrolling: "touch",
+          willChange: "filter",
+          contain: "paint",
+        }}
+        className="relative flex-1 min-w-0 overflow-y-auto overflow-x-auto px-4 sm:px-10 py-8"
+      >
+        {/* Optional locked lecture video surface (only rendered when topic has a video) */}
+        {topSlot}
 
-      {/* Center Narrow Frameless Document Stream */}
-      {showLoader ? (
-        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 text-slate-400">
-          <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
-          <p className="text-xs font-medium text-slate-500">
-            Fetching resources...
-          </p>
-        </div>
-      ) : displayError ? (
-        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="w-10 h-10 rounded-full bg-white shadow-xs ring-1 ring-slate-900/[0.06] flex items-center justify-center text-rose-500">
-            <AlertCircle className="h-5 w-5" />
+        {/* Center Narrow Frameless Document Stream */}
+        {showLoader ? (
+          <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 text-slate-400">
+            <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
+            <p className="text-xs font-medium text-slate-500">
+              Fetching resources...
+            </p>
           </div>
-          <p className="text-sm font-semibold text-slate-800 max-w-sm">
-            {displayError}
-          </p>
-          {onReload && (
-            <button
-              type="button"
-              onClick={onReload}
-              className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer"
+        ) : displayError ? (
+          <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 px-6 text-center">
+            <div className="w-10 h-10 rounded-full bg-white shadow-xs ring-1 ring-slate-900/[0.06] flex items-center justify-center text-rose-500">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-semibold text-slate-800 max-w-sm">
+              {displayError}
+            </p>
+            {onReload && (
+              <button
+                type="button"
+                onClick={onReload}
+                className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        ) : pdfDoc && pagesMeta.length > 0 ? (
+          <div className="relative w-full pb-12">
+            <div
+              style={{
+                width: `${Math.max(240, Math.round(sheetWidth * zoom))}px`,
+              }}
+              className="mx-auto space-y-6"
             >
-              Try again
-            </button>
-          )}
-        </div>
-      ) : pdfDoc && pagesMeta.length > 0 ? (
-        <div
-          style={{
-            minHeight:
-              totalUnscaledHeight > 0
-                ? `${Math.ceil(totalUnscaledHeight * zoom)}px`
-                : undefined,
-          }}
-          className="w-full pb-12"
-        >
-          <div
-            style={{
-              transform: zoom === 1 ? undefined : `scale(${zoom})`,
-              transformOrigin: "top center",
-            }}
-            className="max-w-[660px] w-full mx-auto space-y-6 transition-transform duration-150 ease-out"
-          >
-            {pagesMeta.map((meta) => (
-              <LazyPdfSheet
-                key={meta.pageNumber}
-                pdfDoc={pdfDoc}
-                meta={meta}
-                sheetWidth={sheetWidth}
-                zoom={zoom}
-                watermarkText={studentWatermark}
-                scrollRoot={scrollRootEl}
-                onPageVisible={handlePageVisible}
-                registerPageRef={registerPageRef}
-              />
-            ))}
+              {pagesMeta.map((meta) => (
+                <LazyPdfSheet
+                  key={meta.pageNumber}
+                  pdfDoc={pdfDoc}
+                  meta={meta}
+                  sheetWidth={sheetWidth}
+                  zoom={zoom}
+                  watermarkText={studentWatermark}
+                  scrollRoot={scrollRootEl}
+                  onPageVisible={handlePageVisible}
+                  registerPageRef={registerPageRef}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex items-center justify-center text-xs font-medium text-slate-400">
-          Select a topic to start reading.
-        </div>
-      )}
+        ) : (
+          <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex items-center justify-center text-xs font-medium text-slate-400">
+            Select a topic to start reading.
+          </div>
+        )}
+      </div>
 
-      {/* Right Vertical Floating Control Pill */}
+      {/* Right Vertical Floating Control Pill (stays crisp outside the blurred viewing pane) */}
       <aside
         aria-label="Reader controls"
         className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)]"

@@ -18,8 +18,13 @@ export interface Env {
 }
 
 const SEGMENT_CACHE_TTL_SECONDS = 2592000; // 30 days
+const USED_TOKEN_TTL_SECONDS = 60;
+const MAX_CACHEABLE_SEGMENT_BYTES = 25 * 1024 * 1024; // 25 MB safety cap
 const MIN_SIGNING_SECRET_LENGTH = 32;
 const SAFE_MEDIA_PATH_REGEX = /^[a-zA-Z0-9/_.-]+$/;
+const SAFE_NONCE_REGEX = /^[a-f0-9]{8,64}$/i;
+const BLOCKED_CLI_UA_REGEX =
+  /\b(lavf|ffmpeg|yt-dlp|youtube-dl|curl|wget|aria2|python-requests|python-urllib|httpie|libcurl|go-http-client)\b/i;
 
 function parseAllowedOrigins(rawAllowed: string | undefined): Set<string> {
   const origins = new Set<string>();
@@ -104,9 +109,38 @@ function parseCookie(cookieHeader: string | null, name: string): string | null {
   return null;
 }
 
+function getRequestOrigin(request: Request): string | null {
+  const origin = request.headers.get("Origin")?.trim();
+  if (origin) return origin;
+  const referer = request.headers.get("Referer")?.trim();
+  if (referer) {
+    try {
+      return new URL(referer).origin;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function sha256Hex(message: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(message)
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function normalizeUserAgent(ua: string | null): string {
+  return (ua ?? "").trim().slice(0, 512);
+}
+
 async function verifySessionCookie(
   cookieValue: string | null,
   lecturePrefix: string,
+  uaHash: string,
   secret: string
 ): Promise<boolean> {
   if (!cookieValue) return false;
@@ -119,7 +153,7 @@ async function verifySessionCookie(
   }
   const expectedSig = await signHmacHex(
     secret,
-    `cookie:${lecturePrefix}:${expStr}`
+    `cookie:${lecturePrefix}:${expStr}:${uaHash}`
   );
   return constantTimeEqual(providedSig, expectedSig);
 }
@@ -143,6 +177,33 @@ const worker = {
       });
     }
 
+    // Block direct address-bar pasting, tab navigation, or iframe embedding of raw chunks/playlists
+    const secFetchMode = request.headers.get("Sec-Fetch-Mode");
+    const secFetchDest = request.headers.get("Sec-Fetch-Dest");
+    if (
+      secFetchMode === "navigate" ||
+      secFetchDest === "document" ||
+      secFetchDest === "iframe"
+    ) {
+      return new Response("Direct media access blocked", {
+        status: 403,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    // Block CLI rippers / downloaders (FFmpeg Lavf, yt-dlp, curl, wget, etc.)
+    const rawUserAgent = normalizeUserAgent(request.headers.get("User-Agent"));
+    if (BLOCKED_CLI_UA_REGEX.test(rawUserAgent)) {
+      return new Response("Automated media downloaders are blocked", {
+        status: 403,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     // Fail closed if MEDIA_SIGNING_SECRET is missing or weak
     const signingSecret = env.MEDIA_SIGNING_SECRET?.trim() ?? "";
     if (signingSecret.length < MIN_SIGNING_SECRET_LENGTH) {
@@ -153,6 +214,20 @@ const worker = {
         },
       });
     }
+
+    // Enforce strict Origin/Referer allowlist (blocks hotlinking and headerless CLI tools)
+    const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGIN);
+    const requestOrigin = getRequestOrigin(request);
+    if (!requestOrigin || !allowedOrigins.has(requestOrigin)) {
+      return new Response("Forbidden origin", {
+        status: 403,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    const uaHash = await sha256Hex(rawUserAgent);
 
     const url = new URL(request.url);
     const rawPathname = url.pathname;
@@ -180,15 +255,33 @@ const worker = {
 
     const lecturePrefix = getLecturePrefix(rawPathname);
     const isHead = request.method === "HEAD";
+    const cacheHost = url.hostname.startsWith("media.")
+      ? url.hostname.slice("media.".length)
+      : url.hostname;
+    const cacheStorage = (
+      globalThis as unknown as {
+        caches?: {
+          open?: (name: string) => Promise<Cache>;
+          default?: Cache;
+        };
+      }
+    ).caches;
 
     // 1. HLS Playlist (.m3u8):
-    //    - Master/initial playlist validates `?token=&exp=` and issues the scoped `video_session` cookie.
-    //    - Child ABR rendition playlists (`720p.m3u8`, `480p.m3u8`) in the same `lecturePrefix`
-    //      authenticate via that scoped `video_session` cookie when `?token=` is absent.
+    //    - Initial playlist validates `?token=&exp=&n=` bound to `uaHash`, burns the token
+    //      immediately on first use, and issues the UA-bound HttpOnly `video_session` cookie.
+    //    - Child ABR rendition playlists (`720p.m3u8`, `480p.m3u8`) or Safari's 2nd internal
+    //      fetch authenticate via that scoped UA-bound `video_session` cookie.
     if (key.endsWith(".m3u8")) {
       const token = url.searchParams.get("token") || "";
       const expStr = url.searchParams.get("exp") || "";
-      const hasSignedQuery = token.length > 0 || expStr.length > 0;
+      const nonce = url.searchParams.get("n") || "";
+      const hasSignedQuery =
+        token.length > 0 || expStr.length > 0 || nonce.length > 0;
+      const cookieValue = parseCookie(
+        request.headers.get("Cookie"),
+        "video_session"
+      );
 
       let isAuthorizedPlaylist = false;
       let shouldSetSessionCookie = false;
@@ -197,32 +290,65 @@ const worker = {
         const exp = Number(expStr);
         if (
           token &&
+          SAFE_NONCE_REGEX.test(nonce) &&
           Number.isFinite(exp) &&
           Math.floor(Date.now() / 1000) <= exp
         ) {
           const expectedToken = await signHmacHex(
             signingSecret,
-            `${lecturePrefix}:${expStr}`
+            `${lecturePrefix}:${expStr}:${nonce}:${uaHash}`
           );
           if (constantTimeEqual(token, expectedToken)) {
-            isAuthorizedPlaylist = true;
-            shouldSetSessionCookie = true;
+            const tokenCache = cacheStorage?.open
+              ? await cacheStorage.open("qoncepto-used-tokens-v1")
+              : cacheStorage?.default;
+            const usedTokenKey = new Request(
+              `${url.protocol}//${cacheHost}/__r2_cache/used-token/${encodeURIComponent(token)}`,
+              { method: "GET" }
+            );
+            const alreadyUsed = tokenCache
+              ? Boolean(await tokenCache.match(usedTokenKey).catch(() => undefined))
+              : false;
+
+            if (alreadyUsed) {
+              // Token is already burned — allow ONLY if this same browser already holds
+              // the valid UA-bound HttpOnly `video_session` cookie (e.g. Safari 2nd probe).
+              isAuthorizedPlaylist = await verifySessionCookie(
+                cookieValue,
+                lecturePrefix,
+                uaHash,
+                signingSecret
+              );
+            } else {
+              if (tokenCache) {
+                await tokenCache
+                  .put(
+                    usedTokenKey,
+                    new Response("1", {
+                      status: 200,
+                      headers: {
+                        "Cache-Control": `public, max-age=${USED_TOKEN_TTL_SECONDS}`,
+                      },
+                    })
+                  )
+                  .catch(() => {});
+              }
+              isAuthorizedPlaylist = true;
+              shouldSetSessionCookie = true;
+            }
           }
         }
       } else {
-        const cookieValue = parseCookie(
-          request.headers.get("Cookie"),
-          "video_session"
-        );
         isAuthorizedPlaylist = await verifySessionCookie(
           cookieValue,
           lecturePrefix,
+          uaHash,
           signingSecret
         );
       }
 
       if (!isAuthorizedPlaylist) {
-        return new Response("Expired or missing stream token", {
+        return new Response("Expired, reused, or invalid stream token", {
           status: 403,
           headers: corsHeaders,
         });
@@ -242,11 +368,11 @@ const worker = {
       headers.set("X-Content-Type-Options", "nosniff");
 
       if (shouldSetSessionCookie) {
-        // Issue a 3-hour scoped HttpOnly cookie for child playlists & segments in this lecture folder
+        // Issue a 3-hour scoped, UA-bound HttpOnly cookie for child playlists & segments
         const cookieExp = String(Math.floor(Date.now() / 1000) + 10800);
         const cookieSig = await signHmacHex(
           signingSecret,
-          `cookie:${lecturePrefix}:${cookieExp}`
+          `cookie:${lecturePrefix}:${cookieExp}:${uaHash}`
         );
         headers.append(
           "Set-Cookie",
@@ -263,7 +389,7 @@ const worker = {
     }
 
     // 2. HLS Video Segments (.ts / .m4s / .mp4) & AES Keys (.key):
-    //    ALWAYS verify the scoped HttpOnly `video_session` cookie BEFORE reading Edge Cache!
+    //    ALWAYS verify the scoped, UA-bound HttpOnly `video_session` cookie BEFORE reading Edge Cache!
     const isMediaSegment =
       key.endsWith(".ts") || key.endsWith(".m4s") || key.endsWith(".mp4");
     const isDecryptionKey = key.endsWith(".key");
@@ -276,6 +402,7 @@ const worker = {
       const isValidCookie = await verifySessionCookie(
         cookieValue,
         lecturePrefix,
+        uaHash,
         signingSecret
       );
       if (!isValidCookie) {
@@ -302,16 +429,16 @@ const worker = {
       );
       clientHeaders.set("X-Content-Type-Options", "nosniff");
 
-      // NEVER cache decryption keys (`.key`) in Cloudflare Edge Cache
+      // NEVER cache decryption keys (`.key`) in Cloudflare Edge Cache.
+      // Use a private named cache (`caches.open`) so cached chunks stay 100% isolated
+      // from public CDN cache and unaffected by the zone's `Bypass cache` rule on media.qoncepto.com.
       const edgeCache = !isDecryptionKey
-        ? (
-            globalThis as unknown as {
-              caches?: { default?: Cache };
-            }
-          ).caches?.default
+        ? cacheStorage?.open
+          ? await cacheStorage.open("qoncepto-media-v1")
+          : cacheStorage?.default
         : undefined;
       const cacheKey = new Request(
-        `https://r2-cache.qoncepto.internal/media${rawPathname}`,
+        `${url.protocol}//${cacheHost}/__r2_cache/media${rawPathname}`,
         { method: "GET" }
       );
 
@@ -322,6 +449,7 @@ const worker = {
           if (cachedLen) {
             clientHeaders.set("Content-Length", cachedLen);
           }
+          clientHeaders.set("X-Qoncepto-Cache", "HIT");
           return new Response(cached.body, {
             status: 200,
             headers: clientHeaders,
@@ -346,30 +474,40 @@ const worker = {
         return new Response(null, { status: 200, headers: clientHeaders });
       }
 
-      if (edgeCache) {
-        const [clientBody, cacheBody] = object.body.tee();
-        // Store a clean, CORS-free, cookie-free Response inside the private internal Edge Cache
+      if (
+        edgeCache &&
+        (typeof object.size !== "number" ||
+          object.size <= MAX_CACHEABLE_SEGMENT_BYTES)
+      ) {
+        // Buffer concrete bytes (same proven pattern as unit-pdf) instead of
+        // `ReadableStream.tee()` so `caches.default.put()` always commits reliably.
+        const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+        const byteLen = String(bytes.byteLength);
+        clientHeaders.set("Content-Length", byteLen);
+
         const cacheHeaders = new Headers();
         cacheHeaders.set("Content-Type", contentType);
         cacheHeaders.set(
           "Cache-Control",
           `public, max-age=${SEGMENT_CACHE_TTL_SECONDS}, immutable`
         );
-        if (typeof object.size === "number") {
-          cacheHeaders.set("Content-Length", String(object.size));
-        }
+        cacheHeaders.set("Content-Length", byteLen);
 
         ctx.waitUntil(
           edgeCache
             .put(
               cacheKey,
-              new Response(cacheBody, { status: 200, headers: cacheHeaders })
+              new Response(bytes.slice(), { status: 200, headers: cacheHeaders })
             )
-            .catch(() => {})
+            .catch((err) => {
+              console.error("[media-gatekeeper] Edge cache put failed:", err);
+            })
         );
-        return new Response(clientBody, { status: 200, headers: clientHeaders });
+        clientHeaders.set("X-Qoncepto-Cache", "MISS");
+        return new Response(bytes, { status: 200, headers: clientHeaders });
       }
 
+      clientHeaders.set("X-Qoncepto-Cache", isDecryptionKey ? "BYPASS" : "MISS");
       return new Response(object.body, { status: 200, headers: clientHeaders });
     }
 

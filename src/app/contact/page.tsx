@@ -259,10 +259,7 @@ export default function ContactGrievancePage() {
                       <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
                         <dt className="font-semibold text-slate-600 shrink-0">Operating Address</dt>
                         <dd className="font-medium text-slate-900 sm:text-right max-w-md">
-                          {PLATFORM_INFO.address.street}, {PLATFORM_INFO.address.city}, District:{" "}
-                          {PLATFORM_INFO.address.district}, PIN Code:{" "}
-                          {PLATFORM_INFO.address.pinCode}, {PLATFORM_INFO.address.state},{" "}
-                          {PLATFORM_INFO.address.country}
+                          {PLATFORM_INFO.address.full}
                         </dd>
                       </div>
 

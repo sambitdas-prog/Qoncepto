@@ -1,7 +1,11 @@
 import { z } from "zod";
-import disposableDomainsList from "disposable-email-domains";
 
-const EXTRA_DISPOSABLE_DOMAINS = [
+/**
+ * Compact, zero-dependency O(1) blocklist of high-volume disposable/temp-mail domains.
+ * Deeper checks (live DNS-over-HTTPS MX inspection + Debounce/Mailcheck APIs) run
+ * server-side in `verifyEmailSecurityOnServer` without bloating edge/client bundles.
+ */
+export const DISPOSABLE_EMAIL_DOMAINS = new Set<string>([
   "tempmail.com",
   "temp-mail.org",
   "temp-mail.io",
@@ -46,6 +50,16 @@ const EXTRA_DISPOSABLE_DOMAINS = [
   "1secmail.com",
   "1secmail.org",
   "1secmail.net",
+  "mail.tm",
+  "mail.gw",
+  "guerrillamail.info",
+  "guerrillamail.biz",
+  "guerrillamail.de",
+  "guerrillamail.net",
+  "guerrillamail.org",
+  "grr.la",
+  "pokemail.net",
+  "spam4.me",
   "esiix.com",
   "wwjmp.com",
   "oosln.com",
@@ -65,29 +79,7 @@ const EXTRA_DISPOSABLE_DOMAINS = [
   "amozix.com",
   "anypsd.com",
   "maxric.com",
-];
-
-let cachedDisposableSet: Set<string> | null = null;
-
-function getDisposableEmailSet(): Set<string> {
-  if (!cachedDisposableSet) {
-    cachedDisposableSet = new Set<string>([
-      ...(disposableDomainsList as string[]),
-      ...EXTRA_DISPOSABLE_DOMAINS,
-    ]);
-  }
-  return cachedDisposableSet;
-}
-
-/**
- * Lazy-initialized lookup over 100,000+ known disposable/temporary email domains,
- * avoiding heavy Set allocation on Worker/edge cold starts for mainstream traffic.
- */
-export const DISPOSABLE_EMAIL_DOMAINS = {
-  has(domain: string): boolean {
-    return getDisposableEmailSet().has(domain);
-  },
-};
+]);
 
 const TRUSTED_INSTANT_ALLOW_DOMAINS = new Set([
   "gmail.com",
@@ -192,7 +184,6 @@ export const HIGH_ABUSE_BURNER_TLDS = new Set([
   "xyz",
   "pw",
   "cyou",
-  "Quest",
   "quest",
   "hair",
   "beauty",
@@ -287,12 +278,12 @@ export function isDisposableEmail(email: string): boolean {
     }
   }
 
-  // Fast O(1) path for mainstream personal & verified academic domains without allocating 100k Set
+  // Fast O(1) path for mainstream personal & verified academic domains
   if (isFastAllowedAcademicOrPersonalDomain(domain)) {
     return false;
   }
 
-  // 1. Direct match against 100,000+ disposable domains
+  // 1. Direct match against known disposable domains
   if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
     return true;
   }

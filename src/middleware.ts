@@ -11,6 +11,17 @@ import {
 
 const PROTECTED_PREFIXES = ["/app", "/onboarding"];
 const AUTH_PREFIXES = ["/sign-in", "/sign-up"];
+const PUBLIC_STATIC_ROUTES = new Set([
+  "/about",
+  "/academic-disclaimer",
+  "/contact",
+  "/copyright-policy",
+  "/fair-usage",
+  "/privacy",
+  "/refund-policy",
+  "/shipping-delivery",
+  "/terms",
+]);
 
 function buildReportOnlyCsp(): string {
   const supabaseOrigin = getTrustedOriginFromUrl(
@@ -30,6 +41,7 @@ function buildReportOnlyCsp(): string {
     supabaseOrigin,
     supabaseWsOrigin,
     mediaGatekeeperOrigin,
+    "https://cloudflareinsights.com",
   ].filter(Boolean);
 
   const imgSources = [
@@ -46,7 +58,7 @@ function buildReportOnlyCsp(): string {
 
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isDev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src ${imgSources.join(" ")}`,
     "font-src 'self' data:",
@@ -108,6 +120,12 @@ export async function middleware(request: NextRequest) {
   });
 
   const { pathname, searchParams } = request.nextUrl;
+
+  // Fast-path for public static policy/company documents: attach CSP headers without
+  // blocking on a remote Supabase Auth round-trip (zero user data on these routes).
+  if (PUBLIC_STATIC_ROUTES.has(pathname)) {
+    return attachCspReportOnly(supabaseResponse);
+  }
 
   const isProtectedRoute = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)

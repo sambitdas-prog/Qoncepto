@@ -10,17 +10,21 @@ import {
   TITLE_TEMPLATE,
 } from "@/lib/seo/config";
 import { GlobalPipHost } from "@/components/videos/GlobalPipHost";
+import { DisableContextMenu } from "@/components/security/DisableContextMenu";
+import { ViewTransitionGuard } from "@/components/ui/ViewTransitionGuard";
 import "./globals.css";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-plus-jakarta-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
   display: "swap",
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
+  weight: ["500", "600"],
   display: "swap",
 });
 
@@ -110,6 +114,8 @@ export default function RootLayout({
         suppressHydrationWarning
         className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} font-sans antialiased`}
       >
+        <ViewTransitionGuard />
+        <DisableContextMenu />
         <GlobalPipHost>{children}</GlobalPipHost>
       </body>
     </html>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ListOrdered, ChevronDown } from "lucide-react";
+import { scrollLegalToSection } from "@/components/legal/LegalSmoothScroll";
 
 export interface TocItem {
   id: string;
@@ -57,25 +58,9 @@ export function LegalTableOfContents({
   const handleScrollTo = (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     const el = document.getElementById(id);
-    const scrollContainer = document.getElementById("legal-content-scroll");
 
     if (el) {
-      if (scrollContainer && window.innerWidth >= 1024) {
-        // Calculate relative position within the independent right container
-        const containerRect = scrollContainer.getBoundingClientRect();
-        const elementRect = el.getBoundingClientRect();
-        const targetScrollTop =
-          elementRect.top - containerRect.top + scrollContainer.scrollTop - 24;
-
-        scrollContainer.scrollTo({
-          top: targetScrollTop,
-          behavior: "smooth",
-        });
-      } else {
-        // Fallback for mobile / normal document flow
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-
+      scrollLegalToSection(el);
       window.history.replaceState(null, "", `#${id}`);
       setActiveId(id);
       setIsMobileOpen(false);

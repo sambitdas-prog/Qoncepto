@@ -21,7 +21,6 @@ import {
 } from "@/app/(auth)/actions";
 import {
   emailSchema,
-  isDisposableEmail,
   isValidPhoneNumber,
   normalizePhoneNumber,
   otpVerifySchema,
@@ -108,8 +107,6 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const pwdStrength = getPasswordStrengthInfo(password);
-  const isTempEmailDetected =
-    email.includes("@") && isDisposableEmail(email.trim());
 
   const isSignUpPhoneValid =
     phone.trim().length > 0 && isValidPhoneNumber(phone.trim());
@@ -636,23 +633,12 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         )}
 
         {/* Email */}
-        <div
-          className={`rounded-2xl bg-white px-4 py-2.5 border shadow-[0_6px_24px_rgba(23,27,42,0.04)] transition-all ${
-            isTempEmailDetected
-              ? "border-rose-400 focus-within:border-rose-500"
-              : "border-[#f0f2f8] focus-within:border-[#5B4DFF]/50 focus-within:shadow-[0_8px_28px_rgba(91,77,255,0.10)]"
-          }`}
-        >
+        <div className="rounded-2xl bg-white px-4 py-2.5 border border-[#f0f2f8] shadow-[0_6px_24px_rgba(23,27,42,0.04)] focus-within:border-[#5B4DFF]/50 focus-within:shadow-[0_8px_28px_rgba(91,77,255,0.10)] transition-all">
           <label
             htmlFor="auth-email"
             className="flex items-center gap-2 text-[11px] font-semibold text-[#8c90a4]"
           >
             <span>Email</span>
-            {isTempEmailDetected && (
-              <span className="text-[11px] font-bold text-rose-500">
-                • Temporary email blocked
-              </span>
-            )}
           </label>
           <input
             id="auth-email"

@@ -180,7 +180,7 @@ export async function GET(
             ?.default
         : undefined;
       const cacheKey = new Request(
-        `https://r2-cache.qoncepto.internal/hls/${encodeURIComponent(videoBucket)}/${encodeURIComponent(segmentPath)}`,
+        `${request.nextUrl.origin}/__r2_cache/hls/${encodeURIComponent(videoBucket)}/${encodeURIComponent(segmentPath)}`,
         { method: "GET" }
       );
 
@@ -193,6 +193,7 @@ export async function GET(
           if (cachedLen) {
             segmentHeaders["Content-Length"] = cachedLen;
           }
+          segmentHeaders["X-Qoncepto-Cache"] = "HIT";
           return new NextResponse(cachedSegment.body, {
             status: 200,
             headers: segmentHeaders,
@@ -217,29 +218,34 @@ export async function GET(
       }
 
       if (edgeCache && segmentStream.status === 200) {
-        const [clientBody, cacheBody] = segmentStream.body.tee();
+        const bytes = new Uint8Array(
+          await new Response(segmentStream.body).arrayBuffer()
+        );
+        const byteLen = String(bytes.byteLength);
+        segmentHeaders["Content-Length"] = byteLen;
+
         const cacheHeaders: Record<string, string> = {
           "Content-Type": segmentContentType,
           "Cache-Control": "public, max-age=2592000, immutable",
+          "Content-Length": byteLen,
         };
-        if (segmentStream.contentLength) {
-          cacheHeaders["Content-Length"] = segmentStream.contentLength;
-        }
         runBackgroundTask(
           edgeCache
             .put(
               cacheKey,
-              new Response(cacheBody, { status: 200, headers: cacheHeaders })
+              new Response(bytes.slice(), { status: 200, headers: cacheHeaders })
             )
             .catch(() => {})
         );
 
-        return new NextResponse(clientBody, {
+        segmentHeaders["X-Qoncepto-Cache"] = "MISS";
+        return new NextResponse(bytes, {
           status: 200,
           headers: segmentHeaders,
         });
       }
 
+      segmentHeaders["X-Qoncepto-Cache"] = isDecryptionKey ? "BYPASS" : "MISS";
       return new NextResponse(segmentStream.body, {
         status: 200,
         headers: segmentHeaders,

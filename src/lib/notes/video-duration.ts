@@ -8,8 +8,11 @@ function getEdgeCache(): Cache | undefined {
 }
 
 function buildMarkerKey(topicId: string, durationSeconds: number): Request {
+  const origin =
+    process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") ||
+    "https://qoncepto.com";
   return new Request(
-    `https://r2-cache.qoncepto.internal/video-duration/${encodeURIComponent(topicId)}/${durationSeconds}`,
+    `${origin}/__r2_cache/video-duration/${encodeURIComponent(topicId)}/${durationSeconds}`,
     { method: "GET" }
   );
 }

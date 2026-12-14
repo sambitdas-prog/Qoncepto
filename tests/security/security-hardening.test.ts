@@ -428,7 +428,7 @@ describe("HLS Manifest Rewriting & Gatekeeper URL Signing (hls-manifest)", () =>
   it("refuses to sign gatekeeper URLs with short or missing secrets", () => {
     expect(() =>
       signMediaGatekeeperUrl({
-        baseUrl: "https://media.qoncepto.in",
+        baseUrl: "https://media.qoncepto.com",
         storagePath: "makaut/cs101/unit1/playlist.m3u8",
         secret: "short",
       })
@@ -469,7 +469,7 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     return {
       MEDIA_SIGNING_SECRET: TEST_SECRET,
-      ALLOWED_ORIGIN: "https://qoncepto.in",
+      ALLOWED_ORIGIN: "https://qoncepto.com",
       MEDIA_BUCKET: {
         async get(key: string) {
           const bytes = store.get(key);
@@ -513,12 +513,23 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
       },
     };
 
-    (globalThis as unknown as { caches: { default: typeof mockDefaultCache } }).caches = {
+    (
+      globalThis as unknown as {
+        caches: {
+          default: typeof mockDefaultCache;
+          open: (name: string) => Promise<typeof mockDefaultCache>;
+        };
+      }
+    ).caches = {
       default: mockDefaultCache,
+      open: async () => mockDefaultCache,
     };
 
     return { cacheMap, putKeys };
   }
+
+  const CHROME_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
 
   it("blocks unauthenticated requests to cached .ts segments (fixes P0-1 cache auth bypass) and NEVER caches .key files", async () => {
     const env = createMockEnv();
@@ -526,17 +537,18 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     const pending: Promise<unknown>[] = [];
     const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) };
 
-    // 1. Authorized student fetches signed .m3u8 playlist -> receives scoped HttpOnly video_session cookie
+    // 1. Authorized student fetches signed .m3u8 playlist -> receives UA-bound HttpOnly video_session cookie
     const signedUrl = signMediaGatekeeperUrl({
-      baseUrl: "https://media.qoncepto.in",
+      baseUrl: "https://media.qoncepto.com",
       storagePath: "makaut/cs101/lecture1/playlist.m3u8",
-      ttlSeconds: 120,
+      ttlSeconds: 20,
       secret: TEST_SECRET,
+      userAgent: CHROME_UA,
     });
 
     const playlistRes = await mediaGatekeeperWorker.fetch(
       new Request(signedUrl, {
-        headers: { Origin: "https://qoncepto.in" },
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
       }),
       env,
       ctx
@@ -547,24 +559,116 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     expect(setCookie).toContain("HttpOnly");
     const sessionCookiePair = setCookie.split(";")[0];
 
+    // 1b. FFmpeg pasting the exact copied playlist URL -> instant 403 (CLI UA + missing Origin + burned token)
+    const ffmpegRes = await mediaGatekeeperWorker.fetch(
+      new Request(signedUrl, {
+        headers: { "User-Agent": "Lavf/63.24.100" },
+      }),
+      env,
+      ctx
+    );
+    expect(ffmpegRes.status).toBe(403);
+
+    // 1c. Replaying the burned playlist URL even with spoofed Origin + matching Chrome UA (no cookie) -> instant 403!
+    const replayNoCookieRes = await mediaGatekeeperWorker.fetch(
+      new Request(signedUrl, {
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
+      }),
+      env,
+      ctx
+    );
+    expect(replayNoCookieRes.status).toBe(403);
+
+    // 1d. Safari 2nd internal probe WITH the valid HttpOnly cookie + matching UA + Referer -> 200 OK
+    const safariSecondProbeRes = await mediaGatekeeperWorker.fetch(
+      new Request(signedUrl, {
+        headers: {
+          Referer: "https://qoncepto.com/app/subjects/1/videos/9/topic",
+          "User-Agent": CHROME_UA,
+          Cookie: sessionCookiePair,
+        },
+      }),
+      env,
+      ctx
+    );
+    expect(safariSecondProbeRes.status).toBe(200);
+
     // 2. Authorized student fetches seg0.ts -> 200 OK, populates internal edge cache, returns private no-store to client
     const authedSegRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts", {
-        headers: { Cookie: sessionCookiePair, Origin: "https://qoncepto.in" },
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: {
+          Cookie: sessionCookiePair,
+          Origin: "https://qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
       }),
       env,
       ctx
     );
     expect(authedSegRes.status).toBe(200);
+    expect(authedSegRes.headers.get("X-Qoncepto-Cache")).toBe("MISS");
     expect(authedSegRes.headers.get("Cache-Control")).toContain("private");
     expect(authedSegRes.headers.get("Cache-Control")).toContain("no-store");
     await authedSegRes.arrayBuffer();
     await Promise.all(pending);
-    expect(putKeys.some((k) => k.endsWith("/seg0.ts"))).toBe(true);
+    expect(
+      putKeys.some(
+        (k) =>
+          k === "https://qoncepto.com/__r2_cache/media/makaut/cs101/lecture1/seg0.ts"
+      )
+    ).toBe(true);
+
+    // 2b. Second authorized fetch of seg0.ts -> 200 OK served from Edge Cache (HIT)
+    const cachedSegRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: {
+          Cookie: sessionCookiePair,
+          Origin: "https://qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
+      }),
+      env,
+      ctx
+    );
+    expect(cachedSegRes.status).toBe(200);
+    expect(cachedSegRes.headers.get("X-Qoncepto-Cache")).toBe("HIT");
+    await cachedSegRes.arrayBuffer();
+
+    // 2c. Stolen cookie used from a different User-Agent -> 403!
+    const wrongUaCookieRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: {
+          Cookie: sessionCookiePair,
+          Origin: "https://qoncepto.com",
+          "User-Agent": "Mozilla/5.0 Firefox/132.0",
+        },
+      }),
+      env,
+      ctx
+    );
+    expect(wrongUaCookieRes.status).toBe(403);
+
+    // 2d. Direct browser tab navigation (`Sec-Fetch-Mode: navigate`) MUST return 403 even with valid cookie
+    const directTabRes = await mediaGatekeeperWorker.fetch(
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: {
+          Cookie: sessionCookiePair,
+          Origin: "https://qoncepto.com",
+          "User-Agent": CHROME_UA,
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Dest": "document",
+        },
+      }),
+      env,
+      ctx
+    );
+    expect(directTabRes.status).toBe(403);
 
     // 3. Unauthenticated attacker requests the NOW-CACHED seg0.ts -> MUST return 403 (NOT 200!)
     const unauthSegRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts"),
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
+      }),
       env,
       ctx
     );
@@ -572,20 +676,27 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     // 4. Authorized student fetches enc.key -> 200 OK, NEVER stored in edge cache
     const authedKeyRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/enc.key", {
-        headers: { Cookie: sessionCookiePair },
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/enc.key", {
+        headers: {
+          Cookie: sessionCookiePair,
+          Origin: "https://qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
       }),
       env,
       ctx
     );
     expect(authedKeyRes.status).toBe(200);
+    expect(authedKeyRes.headers.get("X-Qoncepto-Cache")).toBe("BYPASS");
     expect(authedKeyRes.headers.get("Cache-Control")).toContain("no-store");
     await authedKeyRes.arrayBuffer();
     expect(putKeys.some((k) => k.endsWith("/enc.key"))).toBe(false);
 
     // 5. Unauthenticated request to enc.key -> 403
     const unauthKeyRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/enc.key"),
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/enc.key", {
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
+      }),
       env,
       ctx
     );
@@ -598,7 +709,9 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     // Missing/weak secret fails closed with 500
     const badSecretEnv = createMockEnv({ MEDIA_SIGNING_SECRET: "short" });
     const res500 = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts"),
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
+      }),
       badSecretEnv,
       ctx
     );
@@ -607,7 +720,7 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     // Wildcard ALLOWED_ORIGIN must NEVER reflect Access-Control-Allow-Credentials: true
     const wildcardEnv = createMockEnv({ ALLOWED_ORIGIN: "*" });
     const corsRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/seg0.ts", {
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/seg0.ts", {
         method: "OPTIONS",
         headers: { Origin: "https://evil.example" },
       }),
@@ -620,7 +733,9 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     // Encoded traversal (%2f / %252e%252e) returns 400
     const env = createMockEnv();
     const traversalRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/..%2fsecret.key"),
+      new Request("https://media.qoncepto.com/makaut/..%2fsecret.key", {
+        headers: { Origin: "https://qoncepto.com", "User-Agent": CHROME_UA },
+      }),
       env,
       ctx
     );
@@ -635,15 +750,19 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     // 1. Master playlist signed fetch from Studio verification player
     const signedMasterUrl = signMediaGatekeeperUrl({
-      baseUrl: "https://media.qoncepto.in",
+      baseUrl: "https://media.qoncepto.com",
       storagePath: "makaut/cs101/lecture1/v1/master.m3u8",
-      ttlSeconds: 120,
+      ttlSeconds: 20,
       secret: TEST_SECRET,
+      userAgent: CHROME_UA,
     });
 
     const masterRes = await mediaGatekeeperWorker.fetch(
       new Request(signedMasterUrl, {
-        headers: { Origin: "https://studio.qoncepto.com" },
+        headers: {
+          Origin: "https://studio.qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
       }),
       env,
       ctx
@@ -657,10 +776,11 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     // 2. Child 720p.m3u8 in the same v1/ folder succeeds using only the scoped cookie
     const child720Res = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8", {
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/v1/720p.m3u8", {
         headers: {
           Cookie: cookiePair,
           Origin: "https://studio.qoncepto.com",
+          "User-Agent": CHROME_UA,
         },
       }),
       env,
@@ -671,7 +791,12 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     // 3. Unauthenticated request to child 720p.m3u8 without cookie -> 403
     const unauthChildRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8"),
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture1/v1/720p.m3u8", {
+        headers: {
+          Origin: "https://studio.qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
+      }),
       env,
       ctx
     );
@@ -679,8 +804,12 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
 
     // 4. Cross-lecture cookie replay on lecture2/v1/720p.m3u8 -> 403
     const crossLectureRes = await mediaGatekeeperWorker.fetch(
-      new Request("https://media.qoncepto.in/makaut/cs101/lecture2/v1/720p.m3u8", {
-        headers: { Cookie: cookiePair },
+      new Request("https://media.qoncepto.com/makaut/cs101/lecture2/v1/720p.m3u8", {
+        headers: {
+          Cookie: cookiePair,
+          Origin: "https://studio.qoncepto.com",
+          "User-Agent": CHROME_UA,
+        },
       }),
       env,
       ctx
@@ -690,8 +819,14 @@ describe("Cloudflare Media Gatekeeper Worker (workers/media-gatekeeper)", () => 
     // 5. Tampered ?token= query parameter MUST fail closed even if valid cookie is present
     const tamperedQueryRes = await mediaGatekeeperWorker.fetch(
       new Request(
-        "https://media.qoncepto.in/makaut/cs101/lecture1/v1/720p.m3u8?token=bad&exp=9999999999",
-        { headers: { Cookie: cookiePair } }
+        "https://media.qoncepto.com/makaut/cs101/lecture1/v1/720p.m3u8?token=bad&exp=9999999999&n=12345678",
+        {
+          headers: {
+            Cookie: cookiePair,
+            Origin: "https://studio.qoncepto.com",
+            "User-Agent": CHROME_UA,
+          },
+        }
       ),
       env,
       ctx
