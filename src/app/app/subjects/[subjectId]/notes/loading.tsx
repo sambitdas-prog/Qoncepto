@@ -4,7 +4,7 @@ import { LoaderTransition } from "@/components/ui/ViewTransitions";
 export default function NotesLoading() {
   return (
     <LoaderTransition>
-      <div className="min-h-screen bg-[#FAF8FF] flex flex-col justify-center">
+      <div className="fixed inset-0 z-[100] bg-[#F8FAFC]/82 backdrop-blur-md flex flex-col items-center justify-center">
         <ScreenLoader variant="notes" />
       </div>
     </LoaderTransition>

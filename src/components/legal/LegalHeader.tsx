@@ -21,7 +21,15 @@ const LEGAL_NAV_TAB_CLASS =
 export function LegalHeader({ activeTab }: LegalHeaderProps) {
   const [openBranch, setOpenBranch] = useState<PolicyBranch["id"] | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const syncScroll = () => setIsScrolled(window.scrollY > 10);
+    syncScroll();
+    window.addEventListener("scroll", syncScroll, { passive: true });
+    return () => window.removeEventListener("scroll", syncScroll);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -53,9 +61,13 @@ export function LegalHeader({ activeTab }: LegalHeaderProps) {
       <LegalSmoothScroll activeKey={activeTab} />
       <header
         ref={headerRef}
-        className="sticky top-0 z-50 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur-md"
+        className={`sticky top-0 z-50 w-full transition-colors duration-300 ${
+          isScrolled || mobileOpen
+            ? "bg-white/90 backdrop-blur-md"
+            : "bg-transparent"
+        }`}
       >
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 gap-4">
+      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 gap-4">
         {/* Left: Logo & Home Backlink */}
         <div className="flex items-center gap-4 shrink-0">
           <Link href="/" className="flex items-center gap-2 group">
@@ -204,6 +216,14 @@ export function LegalHeader({ activeTab }: LegalHeaderProps) {
           </button>
         </div>
       </div>
+
+      {/* Smooth Fade-Out Edge Instead of Solid Border */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 top-full h-8 bg-gradient-to-b from-white/92 via-white/45 to-transparent transition-opacity duration-300 ${
+          isScrolled && !mobileOpen ? "opacity-100" : "opacity-0"
+        }`}
+      />
 
       {/* Mobile Drawer (< lg) */}
       {mobileOpen && (

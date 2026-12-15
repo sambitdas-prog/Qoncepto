@@ -8,6 +8,7 @@ import {
   BookOpen,
   Maximize2,
   PictureInPicture2,
+  VideoOff,
 } from "lucide-react";
 import type { NoteUnit, Topic } from "@/components/notes/UnitSection";
 import { useVideoPip } from "./VideoPipContext";
@@ -146,67 +147,147 @@ export function SecureVideoPlayer({
   }
 
   if (!topicHasVideo) {
+    const notesHref = `/app/subjects/${subjectId}/notes/${unit.unit_number}?topic=${encodeURIComponent(
+      topic.id
+    )}`;
+    const unitPlaylistHref = `/app/subjects/${subjectId}/videos/${unit.unit_number}`;
+    const paddedUnit = String(unit.unit_number).padStart(2, "0");
+
     return (
-      <div className="relative w-full aspect-video min-h-[280px] rounded-xl bg-[#F4F5F7] border border-slate-200/85 flex flex-col items-center justify-center px-6 py-8 text-center">
-        <div className="max-w-sm flex flex-col items-center">
-          <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            <span>Unit {String(unit.unit_number).padStart(2, "0")}</span>
-            <span className="text-slate-300">/</span>
-            <span>Topic {topic.topic_number}</span>
+      <>
+        {/* Mobile (< 768px): Dark Cinema Fallback matching Mobile Video Player */}
+        <div
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 50% 38%, rgba(250, 204, 21, 0.10), transparent 65%)",
+          }}
+          className="md:hidden relative w-full aspect-video rounded-none sm:rounded-2xl bg-[#090B10] overflow-hidden select-none flex flex-col justify-between px-3.5 py-3 text-white"
+        >
+          {/* Top Metadata Pill */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-white/65">
+              Unit {paddedUnit} · Topic {topic.topic_number}
+            </span>
+            <span className="rounded-full bg-white/[0.08] border border-white/[0.12] px-2 py-0.5 text-[10px] font-medium text-[#FEF08A]">
+              Coming Soon
+            </span>
           </div>
 
-          <h2 className="mt-2.5 text-base sm:text-lg font-semibold tracking-tight text-slate-900">
-            Video lecture not published yet
-          </h2>
+          {/* Center Message */}
+          <div className="flex flex-col items-center text-center px-2">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 backdrop-blur-md border border-[#FACC15]/30 ring-1 ring-[#FACC15]/20 text-[#FACC15]">
+              <VideoOff className="h-4 w-4" />
+            </div>
+            <h2 className="mt-2 text-sm font-semibold tracking-tight text-white">
+              Video lecture not published yet
+            </h2>
+            <p className="mt-0.5 text-[11px] leading-snug text-white/65 max-w-[260px]">
+              You can study the chapter notes in the meantime.
+            </p>
+          </div>
 
-          <p className="mt-1.5 text-[13px] leading-relaxed text-slate-500">
-            This session hasn&apos;t been uploaded yet. You can study the
-            chapter notes in the meantime.
-          </p>
+          {/* Bottom Single-Row Controls */}
+          <div className="flex items-center justify-center gap-2">
+            {previousLecture ? (
+              <Link
+                href={previousLecture.href}
+                title={previousLecture.title}
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 active:bg-white/20 border border-white/[0.14] px-3 py-1.5 text-[11px] font-medium text-white/90 transition-colors"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                <span>Prev</span>
+              </Link>
+            ) : (
+              <Link
+                href={unitPlaylistHref}
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 active:bg-white/20 border border-white/[0.14] px-3 py-1.5 text-[11px] font-medium text-white/90 transition-colors"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                <span>Playlist</span>
+              </Link>
+            )}
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <Link
-              href={`/app/subjects/${subjectId}/notes/${unit.unit_number}?topic=${encodeURIComponent(
-                topic.id
-              )}`}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-white transition-colors"
+              href={notesHref}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FACC15] active:bg-[#FDE047] px-3.5 py-1.5 text-[11px] font-semibold text-slate-950 transition-colors"
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span>Open Notes</span>
             </Link>
 
-            {previousLecture ? (
-              <Link
-                href={previousLecture.href}
-                title={previousLecture.title}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Previous Lecture</span>
-              </Link>
-            ) : (
-              <Link
-                href={`/app/subjects/${subjectId}/videos/${unit.unit_number}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>All Lectures</span>
-              </Link>
-            )}
-
             {nextLecture && (
               <Link
                 href={nextLecture.href}
                 title={nextLecture.title}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 active:bg-white/20 border border-white/[0.14] px-3 py-1.5 text-[11px] font-medium text-white/90 transition-colors"
               >
-                <span>Next Topic</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span>Next</span>
+                <ArrowRight className="h-3 w-3" />
               </Link>
             )}
           </div>
         </div>
-      </div>
+
+        {/* Tablet & Desktop (>= 768px): Original Editorial Fallback */}
+        <div className="hidden md:flex relative w-full aspect-video min-h-[280px] rounded-xl bg-[#F4F5F7] border border-slate-200/85 flex-col items-center justify-center px-6 py-8 text-center">
+          <div className="max-w-sm flex flex-col items-center">
+            <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <span>Unit {paddedUnit}</span>
+              <span className="text-slate-300">/</span>
+              <span>Topic {topic.topic_number}</span>
+            </div>
+
+            <h2 className="mt-2.5 text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+              Video lecture not published yet
+            </h2>
+
+            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-500">
+              This session hasn&apos;t been uploaded yet. You can study the
+              chapter notes in the meantime.
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <Link
+                href={notesHref}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-white transition-colors"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Open Notes</span>
+              </Link>
+
+              {previousLecture ? (
+                <Link
+                  href={previousLecture.href}
+                  title={previousLecture.title}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Previous Lecture</span>
+                </Link>
+              ) : (
+                <Link
+                  href={unitPlaylistHref}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>All Lectures</span>
+                </Link>
+              )}
+
+              {nextLecture && (
+                <Link
+                  href={nextLecture.href}
+                  title={nextLecture.title}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                >
+                  <span>Next Topic</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      </>
     );
   }
 
@@ -214,7 +295,7 @@ export function SecureVideoPlayer({
     <div className="w-full">
       <div
         ref={dockRef}
-        className="relative w-full aspect-video rounded-2xl bg-[#090B10] overflow-hidden ring-1 ring-slate-900/15 shadow-[0_18px_48px_-14px_rgba(15,23,42,0.35)]"
+        className="relative w-full aspect-video rounded-none sm:rounded-2xl bg-[#090B10] overflow-hidden select-none sm:ring-1 sm:ring-slate-900/15 sm:shadow-[0_18px_48px_-14px_rgba(15,23,42,0.35)]"
       >
         {isThisTopicInPip && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090B10] px-6 text-center">

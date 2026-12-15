@@ -17,6 +17,10 @@ import Hls from "hls.js";
 import {
   AlertCircle,
   ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FastForward,
   Gauge,
   GripHorizontal,
   Loader2,
@@ -30,6 +34,9 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Settings,
+  SkipForward,
+  SlidersHorizontal,
   Volume1,
   Volume2,
   VolumeX,
@@ -289,8 +296,33 @@ export function PersistentVideoPlayer() {
     direction: "back" | "forward";
     seq: number;
   } | null>(null);
-  const [watermarkPos, setWatermarkPos] = useState({ top: 14, left: 56 });
+  const [watermarkPos, setWatermarkPos] = useState({ top: 18, left: 32 });
   const [watermarkTime, setWatermarkTime] = useState("");
+
+  // HLS quality state (used by mobile settings bottom sheet)
+  const [qualityLevels, setQualityLevels] = useState<
+    Array<{ index: number; height: number; bitrate: number }>
+  >([]);
+  const [selectedQuality, setSelectedQuality] = useState<number>(-1);
+  const [activeAutoHeight, setActiveAutoHeight] = useState<number | null>(null);
+
+  // Mobile (< 768px + phone landscape fullscreen) state & gestures
+  const [isMobilePlayer, setIsMobilePlayer] = useState(false);
+  const [isLandscapeViewport, setIsLandscapeViewport] = useState(false);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const [mobileSettingsView, setMobileSettingsView] = useState<
+    "main" | "quality" | "speed"
+  >("main");
+  const [mobileSeekRipple, setMobileSeekRipple] = useState<{
+    side: "left" | "right";
+    totalSeconds: number;
+    seq: number;
+  } | null>(null);
+  const [isHoldSpeedActive, setIsHoldSpeedActive] = useState(false);
+  const [mobileScrubTime, setMobileScrubTime] = useState<number | null>(null);
+  const [mobileScrubPercent, setMobileScrubPercent] = useState<number | null>(
+    null
+  );
 
   // Positioning, glide animation, and PiP drag/resize geometry
   const [inlineDocRect, setInlineDocRect] = useState<BoxRect | null>(null);
@@ -307,9 +339,35 @@ export function PersistentVideoPlayer() {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scrubTrackRef = useRef<HTMLDivElement | null>(null);
+  const mobileScrubTrackRef = useRef<HTMLDivElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimerRef = useRef<number | null>(null);
   const skipFeedbackTimerRef = useRef<number | null>(null);
+  const mobileTapTimerRef = useRef<number | null>(null);
+  const mobileRippleTimerRef = useRef<number | null>(null);
+  const holdSpeedTimerRef = useRef<number | null>(null);
+  const preHoldPlaybackRateRef = useRef<number>(1);
+  const holdSpeedTriggeredRef = useRef<boolean>(false);
+  const mobilePointerStartRef = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    moved: boolean;
+  } | null>(null);
+  const mobileLastTapRef = useRef<{
+    side: "left" | "right" | "center";
+    time: number;
+  }>({ side: "center", time: 0 });
+  const mobileSeekStreakRef = useRef<{
+    side: "left" | "right";
+    totalSeconds: number;
+    lastTime: number;
+  } | null>(null);
+  const isMobilePlayerRef = useRef<boolean>(false);
+  const mobileSettingsOpenRef = useRef<boolean>(false);
+  const isScrubbingRef = useRef<boolean>(false);
+  const playbackRateRef = useRef<number>(1);
+  const mobileScrubTimeRef = useRef<number | null>(null);
   const lastNonZeroVolumeRef = useRef<number>(1);
   const autoPlayAttemptedRef = useRef<string | null>(null);
   const pipRectRef = useRef<BoxRect>(pipRect);
@@ -331,6 +389,41 @@ export function PersistentVideoPlayer() {
   useEffect(() => {
     pipRectRef.current = pipRect;
   }, [pipRect]);
+
+  useEffect(() => {
+    isMobilePlayerRef.current = isMobilePlayer;
+  }, [isMobilePlayer]);
+
+  useEffect(() => {
+    mobileSettingsOpenRef.current = mobileSettingsOpen;
+  }, [mobileSettingsOpen]);
+
+  useEffect(() => {
+    isScrubbingRef.current = isScrubbing;
+  }, [isScrubbing]);
+
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+  }, [playbackRate]);
+
+  // Detect phone viewports (< 768px, plus coarse-pointer phone landscape fullscreen)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia(
+      "(max-width: 767px), ((pointer: coarse) and (max-height: 500px))"
+    );
+    const update = () => {
+      setIsMobilePlayer(mq.matches);
+      setIsLandscapeViewport(window.innerWidth > window.innerHeight);
+    };
+    update();
+    mq.addEventListener("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      mq.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
 
   const topicId = lecture?.topicId ?? null;
   const subjectId = lecture?.subjectId ?? null;
@@ -468,6 +561,11 @@ export function PersistentVideoPlayer() {
       setDuration(0);
       setBufferedEnd(0);
       setSpeedMenuOpen(false);
+      setMobileSettingsOpen(false);
+      setMobileSettingsView("main");
+      setQualityLevels([]);
+      setSelectedQuality(-1);
+      setActiveAutoHeight(null);
 
       issueTopicDrmTicket(topicId, "video", { subjectId, unitId })
         .then((res) => {
@@ -538,7 +636,34 @@ export function PersistentVideoPlayer() {
       hlsRef.current = hls;
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        const byHeight = new Map<
+          number,
+          { index: number; height: number; bitrate: number }
+        >();
+        hls.levels.forEach((lvl, idx) => {
+          if (!lvl.height || lvl.height <= 0) return;
+          const existing = byHeight.get(lvl.height);
+          if (!existing || lvl.bitrate > existing.bitrate) {
+            byHeight.set(lvl.height, {
+              index: idx,
+              height: lvl.height,
+              bitrate: lvl.bitrate,
+            });
+          }
+        });
+        const sorted = Array.from(byHeight.values()).sort(
+          (a, b) => b.height - a.height
+        );
+        setQualityLevels(sorted);
+        setSelectedQuality(-1);
         attemptAutoPlay(videoEl, videoStreamUrl);
+      });
+
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+        const lvl = hls.levels[data.level];
+        if (lvl?.height && lvl.height > 0) {
+          setActiveAutoHeight(lvl.height);
+        }
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -590,8 +715,8 @@ export function PersistentVideoPlayer() {
     if (!videoStreamUrl) return;
     const updateWatermark = () => {
       setWatermarkPos({
-        top: Math.floor(12 + Math.random() * 58),
-        left: Math.floor(8 + Math.random() * 50),
+        top: Math.floor(16 + Math.random() * 56),
+        left: Math.floor(8 + Math.random() * 38),
       });
       setWatermarkTime(
         new Date().toLocaleTimeString([], {
@@ -627,13 +752,22 @@ export function PersistentVideoPlayer() {
   const scheduleHideControls = useCallback(() => {
     if (hideControlsTimerRef.current) {
       window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
     }
+    if (mobileSettingsOpenRef.current || isScrubbingRef.current) return;
+    const delay = isMobilePlayerRef.current ? 3000 : 2600;
     hideControlsTimerRef.current = window.setTimeout(() => {
       const el = videoRef.current;
-      if (el && !el.paused && !el.ended) {
+      if (
+        el &&
+        !el.paused &&
+        !el.ended &&
+        !mobileSettingsOpenRef.current &&
+        !isScrubbingRef.current
+      ) {
         setControlsVisible(false);
       }
-    }, 2600);
+    }, delay);
   }, []);
 
   const revealControls = useCallback(() => {
@@ -648,6 +782,15 @@ export function PersistentVideoPlayer() {
       }
       if (skipFeedbackTimerRef.current) {
         window.clearTimeout(skipFeedbackTimerRef.current);
+      }
+      if (mobileTapTimerRef.current) {
+        window.clearTimeout(mobileTapTimerRef.current);
+      }
+      if (mobileRippleTimerRef.current) {
+        window.clearTimeout(mobileRippleTimerRef.current);
+      }
+      if (holdSpeedTimerRef.current) {
+        window.clearTimeout(holdSpeedTimerRef.current);
       }
     };
   }, []);
@@ -757,8 +900,303 @@ export function PersistentVideoPlayer() {
       await document.exitFullscreen().catch(() => {});
     }
     setSpeedMenuOpen(false);
+    setMobileSettingsOpen(false);
     player.enterPip();
   }, [player]);
+
+  const handleSelectQuality = useCallback(
+    (levelIndex: number) => {
+      setSelectedQuality(levelIndex);
+      if (hlsRef.current) {
+        hlsRef.current.currentLevel = levelIndex;
+      }
+      setMobileSettingsOpen(false);
+      setMobileSettingsView("main");
+      revealControls();
+    },
+    [revealControls]
+  );
+
+  const openMobileSettings = useCallback(() => {
+    if (hideControlsTimerRef.current) {
+      window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
+    }
+    setControlsVisible(true);
+    setMobileSettingsView("main");
+    setMobileSettingsOpen(true);
+  }, []);
+
+  const closeMobileSettings = useCallback(() => {
+    setMobileSettingsOpen(false);
+    setMobileSettingsView("main");
+    mobileSettingsOpenRef.current = false;
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  // Mobile silent seek (does not toggle full HUD — used by double-tap zones)
+  const seekSilentlyBy = useCallback(
+    (delta: number) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const maxT =
+        Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : duration;
+      const next = Math.min(
+        Math.max(0, el.currentTime + delta),
+        maxT > 0 ? maxT : Math.max(0, el.currentTime + delta)
+      );
+      el.currentTime = next;
+      setCurrentTime(next);
+    },
+    [duration]
+  );
+
+  // Mobile Edge Scrubber (shows live frosted-glass timestamp preview, commits on release)
+  const computeMobileScrubFromClientX = useCallback(
+    (clientX: number) => {
+      const track = mobileScrubTrackRef.current;
+      const el = videoRef.current;
+      if (!track || !el) return null;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const total =
+        Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : duration;
+      if (total <= 0) return null;
+      return { percent: ratio * 100, time: ratio * total };
+    },
+    [duration]
+  );
+
+  const handleMobileScrubDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (hideControlsTimerRef.current) {
+      window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
+    }
+    setIsScrubbing(true);
+    isScrubbingRef.current = true;
+    setControlsVisible(true);
+    const res = computeMobileScrubFromClientX(e.clientX);
+    if (res) {
+      mobileScrubTimeRef.current = res.time;
+      setMobileScrubTime(res.time);
+      setMobileScrubPercent(res.percent);
+    }
+  };
+
+  const handleMobileScrubMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    e.stopPropagation();
+    const res = computeMobileScrubFromClientX(e.clientX);
+    if (res) {
+      mobileScrubTimeRef.current = res.time;
+      setMobileScrubTime(res.time);
+      setMobileScrubPercent(res.percent);
+    }
+  };
+
+  const handleMobileScrubUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const committed = mobileScrubTimeRef.current;
+    const el = videoRef.current;
+    if (el && committed !== null && Number.isFinite(committed)) {
+      el.currentTime = committed;
+      setCurrentTime(committed);
+    }
+    mobileScrubTimeRef.current = null;
+    setMobileScrubTime(null);
+    setMobileScrubPercent(null);
+    setIsScrubbing(false);
+    isScrubbingRef.current = false;
+    scheduleHideControls();
+  };
+
+  // Mobile Canvas Touch Gestures: Single Tap HUD toggle, Double-Tap ±5s Seek (stacked), 400ms Hold 2x Speed
+  const endMobileHoldSpeed = useCallback(() => {
+    if (holdSpeedTimerRef.current) {
+      window.clearTimeout(holdSpeedTimerRef.current);
+      holdSpeedTimerRef.current = null;
+    }
+    if (holdSpeedTriggeredRef.current) {
+      const el = videoRef.current;
+      if (el) el.playbackRate = preHoldPlaybackRateRef.current;
+      setIsHoldSpeedActive(false);
+    }
+  }, []);
+
+  const handleMobileCanvasPointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (!isMobilePlayer || showPipChrome || mobileSettingsOpen) return;
+    if ((e.target as HTMLElement).closest("[data-player-controls='true']")) {
+      return;
+    }
+    holdSpeedTriggeredRef.current = false;
+    mobilePointerStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      moved: false,
+    };
+
+    if (holdSpeedTimerRef.current) {
+      window.clearTimeout(holdSpeedTimerRef.current);
+    }
+    holdSpeedTimerRef.current = window.setTimeout(() => {
+      holdSpeedTimerRef.current = null;
+      const el = videoRef.current;
+      if (!el || !mobilePointerStartRef.current || mobilePointerStartRef.current.moved) {
+        return;
+      }
+      preHoldPlaybackRateRef.current = playbackRateRef.current;
+      holdSpeedTriggeredRef.current = true;
+      el.playbackRate = 2.0;
+      setIsHoldSpeedActive(true);
+    }, 400);
+  };
+
+  const handleMobileCanvasPointerMove = (
+    e: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    const start = mobilePointerStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    if (Math.abs(e.clientX - start.x) > 12 || Math.abs(e.clientY - start.y) > 12) {
+      start.moved = true;
+      if (holdSpeedTimerRef.current) {
+        window.clearTimeout(holdSpeedTimerRef.current);
+        holdSpeedTimerRef.current = null;
+      }
+    }
+  };
+
+  const handleMobileCanvasPointerUp = (
+    e: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (!isMobilePlayer || showPipChrome) return;
+    const start = mobilePointerStartRef.current;
+    mobilePointerStartRef.current = null;
+
+    if (holdSpeedTriggeredRef.current) {
+      endMobileHoldSpeed();
+      holdSpeedTriggeredRef.current = false;
+      return;
+    }
+    endMobileHoldSpeed();
+
+    if (!start || start.moved || mobileSettingsOpen) return;
+    if ((e.target as HTMLElement).closest("[data-player-controls='true']")) {
+      return;
+    }
+
+    const box = frameRef.current?.getBoundingClientRect();
+    if (!box || box.width <= 0) return;
+    const relX = (e.clientX - box.left) / box.width;
+    const side: "left" | "right" | "center" =
+      relX <= 0.35 ? "left" : relX >= 0.65 ? "right" : "center";
+    const now = Date.now();
+
+    const triggerMobileSeek = (
+      seekSide: "left" | "right",
+      accumulated: number
+    ) => {
+      if (mobileTapTimerRef.current) {
+        window.clearTimeout(mobileTapTimerRef.current);
+        mobileTapTimerRef.current = null;
+      }
+      seekSilentlyBy(seekSide === "left" ? -SKIP_SECONDS : SKIP_SECONDS);
+      mobileSeekStreakRef.current = {
+        side: seekSide,
+        totalSeconds: accumulated,
+        lastTime: now,
+      };
+      setMobileSeekRipple((prev) => ({
+        side: seekSide,
+        totalSeconds: accumulated,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      if (mobileRippleTimerRef.current) {
+        window.clearTimeout(mobileRippleTimerRef.current);
+      }
+      mobileRippleTimerRef.current = window.setTimeout(() => {
+        mobileRippleTimerRef.current = null;
+        setMobileSeekRipple(null);
+      }, 650);
+    };
+
+    // Continue active seek streak (rapid consecutive taps within 600ms stack ±5s)
+    const streak = mobileSeekStreakRef.current;
+    if (
+      side !== "center" &&
+      streak &&
+      streak.side === side &&
+      now - streak.lastTime <= 600
+    ) {
+      mobileLastTapRef.current = { side, time: now };
+      triggerMobileSeek(side, streak.totalSeconds + SKIP_SECONDS);
+      return;
+    }
+
+    // Second tap within 280ms on Left (0-35%) or Right (65-100%) starts ±5s seek
+    if (
+      side !== "center" &&
+      mobileLastTapRef.current.side === side &&
+      now - mobileLastTapRef.current.time <= 280
+    ) {
+      mobileLastTapRef.current = { side, time: now };
+      triggerMobileSeek(side, SKIP_SECONDS);
+      return;
+    }
+
+    mobileLastTapRef.current = { side, time: now };
+    mobileSeekStreakRef.current = null;
+
+    const toggleHud = () => {
+      setControlsVisible((prev) => {
+        const next = !prev;
+        if (next) {
+          scheduleHideControls();
+        } else if (hideControlsTimerRef.current) {
+          window.clearTimeout(hideControlsTimerRef.current);
+          hideControlsTimerRef.current = null;
+        }
+        return next;
+      });
+    };
+
+    if (side === "center") {
+      if (mobileTapTimerRef.current) {
+        window.clearTimeout(mobileTapTimerRef.current);
+        mobileTapTimerRef.current = null;
+      }
+      toggleHud();
+      return;
+    }
+
+    if (mobileTapTimerRef.current) {
+      window.clearTimeout(mobileTapTimerRef.current);
+    }
+    mobileTapTimerRef.current = window.setTimeout(() => {
+      mobileTapTimerRef.current = null;
+      toggleHud();
+    }, 240);
+  };
+
+  const handleMobileCanvasPointerCancel = () => {
+    mobilePointerStartRef.current = null;
+    endMobileHoldSpeed();
+    holdSpeedTriggeredRef.current = false;
+  };
 
   const handleRestoreFromPip = useCallback(() => {
     if (!player || !lecture) return;
@@ -1009,6 +1447,7 @@ export function PersistentVideoPlayer() {
 
   const handleInlineSurfaceClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (isPip && !isFullscreen) return;
+    if (isMobilePlayer) return;
     if (speedMenuOpen) {
       setSpeedMenuOpen(false);
       return;
@@ -1042,9 +1481,33 @@ export function PersistentVideoPlayer() {
       ? (hoverPercent / 100) * duration
       : null;
   const showChrome =
-    controlsVisible || !isPlaying || speedMenuOpen || isScrubbing;
+    controlsVisible ||
+    !isPlaying ||
+    speedMenuOpen ||
+    mobileSettingsOpen ||
+    isScrubbing;
   const showPauseOverlay = !isPlaying && !isBuffering && !isPip;
   const showPipChrome = isPip && !isFullscreen;
+  const isLandscapeFullscreen = isFullscreen && isLandscapeViewport;
+
+  const mobileDisplayTime =
+    mobileScrubTime !== null ? mobileScrubTime : currentTime;
+  const mobileDisplayPercent =
+    mobileScrubPercent !== null ? mobileScrubPercent : playedPercent;
+
+  const selectedQualityObj = qualityLevels.find(
+    (q) => q.index === selectedQuality
+  );
+  const currentQualityLabel =
+    selectedQuality === -1
+      ? activeAutoHeight
+        ? `Auto (${activeAutoHeight}p)`
+        : "Auto"
+      : selectedQualityObj
+        ? `${selectedQualityObj.height}p`
+        : "Auto";
+  const currentSpeedLabel =
+    playbackRate === 1 ? "1x (Normal)" : `${playbackRate}x`;
 
   // Compute exact frame style for Fullscreen / Gliding / PiP / Inline Document-Anchored
   let frameStyle: CSSProperties;
@@ -1090,7 +1553,7 @@ export function PersistentVideoPlayer() {
       top: `${inlineDocRect!.y}px`,
       width: `${inlineDocRect!.width}px`,
       height: `${inlineDocRect!.height}px`,
-      zIndex: 20,
+      zIndex: mobileSettingsOpen ? 70 : 20,
     };
   }
 
@@ -1103,12 +1566,35 @@ export function PersistentVideoPlayer() {
         showPipChrome ? `Picture in picture: ${lecture.title}` : undefined
       }
       onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={handlePipDragDown}
-      onPointerMove={handlePipDragMove}
-      onPointerUp={handlePipDragUp}
-      onMouseMove={!showPipChrome ? revealControls : undefined}
+      onPointerDown={(e) => {
+        if (showPipChrome) {
+          handlePipDragDown(e);
+        } else if (isMobilePlayer) {
+          handleMobileCanvasPointerDown(e);
+        }
+      }}
+      onPointerMove={(e) => {
+        if (showPipChrome) {
+          handlePipDragMove(e);
+        } else if (isMobilePlayer) {
+          handleMobileCanvasPointerMove(e);
+        }
+      }}
+      onPointerUp={(e) => {
+        if (showPipChrome) {
+          handlePipDragUp(e);
+        } else if (isMobilePlayer) {
+          handleMobileCanvasPointerUp(e);
+        }
+      }}
+      onPointerCancel={() => {
+        if (isMobilePlayer && !showPipChrome) {
+          handleMobileCanvasPointerCancel();
+        }
+      }}
+      onMouseMove={!showPipChrome && !isMobilePlayer ? revealControls : undefined}
       onMouseLeave={
-        !showPipChrome
+        !showPipChrome && !isMobilePlayer
           ? () => {
               setHoverPercent(null);
               if (isPlaying && !speedMenuOpen && !isScrubbing) {
@@ -1119,7 +1605,7 @@ export function PersistentVideoPlayer() {
       }
       onClick={handleInlineSurfaceClick}
       onDoubleClick={
-        !showPipChrome
+        !showPipChrome && !isMobilePlayer
           ? (e) => {
               if (
                 (e.target as HTMLElement).closest(
@@ -1132,7 +1618,7 @@ export function PersistentVideoPlayer() {
             }
           : undefined
       }
-      className={`qoncepto-player-frame group/player group/pip overflow-hidden bg-black select-none ${
+      className={`qoncepto-player-frame group/player group/pip overflow-hidden bg-black select-none [-webkit-touch-callout:none] ${
         isFullscreen
           ? "rounded-none"
           : showPipChrome
@@ -1143,7 +1629,7 @@ export function PersistentVideoPlayer() {
                     ? "shadow-[0_24px_60px_-10px_rgba(15,23,42,0.55)]"
                     : "cursor-grab shadow-[0_24px_60px_-10px_rgba(15,23,42,0.55)]"
               }`
-            : `rounded-2xl ring-1 ring-slate-900/15 shadow-[0_18px_48px_-14px_rgba(15,23,42,0.35)] ${
+            : `rounded-none sm:rounded-2xl sm:ring-1 sm:ring-slate-900/15 sm:shadow-[0_18px_48px_-14px_rgba(15,23,42,0.35)] ${
                 !showChrome && isPlaying ? "cursor-none" : "cursor-pointer"
               }`
       }`}
@@ -1234,6 +1720,7 @@ export function PersistentVideoPlayer() {
             onPlay={() => {
               setIsPlaying(true);
               setIsBuffering(false);
+              scheduleHideControls();
             }}
             onPause={() => setIsPlaying(false)}
             onEnded={() => {
@@ -1243,21 +1730,82 @@ export function PersistentVideoPlayer() {
             onWaiting={() => setIsBuffering(true)}
             onPlaying={() => setIsBuffering(false)}
             onCanPlay={() => setIsBuffering(false)}
-            className={`w-full h-full object-contain bg-black ${
+            className={`relative z-0 w-full h-full object-contain bg-black ${
               showPipChrome ? "pointer-events-none" : ""
             }`}
           />
 
-          {/* Dynamic Moving Forensic Watermark */}
+          {/* z-10: Mobile Double-Tap Seek Ripple & 2x Press-and-Hold Speed Pill */}
+          {!showPipChrome && isMobilePlayer && mobileSeekRipple && (
+            <div
+              key={mobileSeekRipple.seq}
+              className={`pointer-events-none absolute inset-y-0 z-10 w-[44%] flex flex-col items-center justify-center gap-1 bg-white/[0.13] backdrop-blur-[1px] ${
+                mobileSeekRipple.side === "left"
+                  ? "left-0 rounded-r-[100%]"
+                  : "right-0 rounded-l-[100%]"
+              }`}
+            >
+              <div className="flex items-center text-[#FEF08A]">
+                {mobileSeekRipple.side === "left" ? (
+                  <>
+                    <ChevronLeft
+                      className="h-4 w-4 -mr-1.5 qoncepto-seek-chevron"
+                      style={{ animationDelay: "180ms" }}
+                    />
+                    <ChevronLeft
+                      className="h-4 w-4 -mr-1.5 qoncepto-seek-chevron"
+                      style={{ animationDelay: "90ms" }}
+                    />
+                    <ChevronLeft
+                      className="h-4 w-4 qoncepto-seek-chevron"
+                      style={{ animationDelay: "0ms" }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <ChevronRight
+                      className="h-4 w-4 -mr-1.5 qoncepto-seek-chevron"
+                      style={{ animationDelay: "0ms" }}
+                    />
+                    <ChevronRight
+                      className="h-4 w-4 -mr-1.5 qoncepto-seek-chevron"
+                      style={{ animationDelay: "90ms" }}
+                    />
+                    <ChevronRight
+                      className="h-4 w-4 qoncepto-seek-chevron"
+                      style={{ animationDelay: "180ms" }}
+                    />
+                  </>
+                )}
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-white tabular-nums drop-shadow-xs">
+                {mobileSeekRipple.side === "left"
+                  ? `-${mobileSeekRipple.totalSeconds}s`
+                  : `+${mobileSeekRipple.totalSeconds}s`}
+              </span>
+            </div>
+          )}
+
+          {!showPipChrome && isMobilePlayer && isHoldSpeedActive && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/[0.14] px-3 py-1 text-[11px] font-semibold text-white shadow-md">
+              <span>2x Speed</span>
+              <FastForward className="h-3 w-3 text-[#FACC15] fill-[#FACC15]" />
+            </div>
+          )}
+
+          {/* z-20: Responsive Subtle Forensic Anti-Piracy Watermark (scaled by screen ratio) */}
           <div
             style={{
               top: `${watermarkPos.top}%`,
               left: `${watermarkPos.left}%`,
+              textShadow: "0 1px 2px rgba(0, 0, 0, 0.32)",
             }}
-            className={`pointer-events-none absolute z-10 rounded bg-black/35 font-mono select-none transition-all duration-700 ${
+            className={`pointer-events-none absolute z-20 max-w-[78%] truncate whitespace-nowrap font-mono tracking-tight select-none transition-all duration-700 ${
               showPipChrome
-                ? "px-1.5 py-0.5 text-white/35 text-[9px]"
-                : "px-2.5 py-0.5 text-white/40 text-[10px]"
+                ? "text-[7px] text-white/[0.17]"
+                : isFullscreen
+                  ? "text-[10px] sm:text-xs md:text-[13px] text-white/[0.20]"
+                  : "text-[8px] sm:text-[10px] md:text-[11px] lg:text-xs text-white/[0.20]"
             }`}
           >
             {lecture.studentEmail || lecture.studentName || "Qoncepto"}
@@ -1419,16 +1967,420 @@ export function PersistentVideoPlayer() {
                 />
               </div>
             </>
+          ) : isMobilePlayer ? (
+            /* ============================================================== */
+            /* MOBILE (< 768px) 3-ZONE YOUTUBE MOBILE HUD + SETTINGS SHEET    */
+            /* ============================================================== */
+            <>
+              {/* Zone 1: Top Overlay Bar (z-30) */}
+              <div
+                data-player-controls="true"
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/30 to-transparent pt-2.5 pb-6 flex items-center justify-between gap-2 transition-opacity duration-200 ${
+                  isFullscreen
+                    ? "pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
+                    : "px-3"
+                } ${
+                  showChrome
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <PlayCircle className="h-3.5 w-3.5 text-[#FACC15] shrink-0" />
+                  <span className="text-xs font-medium text-white truncate flex-1 drop-shadow-xs">
+                    {lecture.topicNumber} · {lecture.title}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {lecture.nextLecture && (
+                    <Link
+                      href={lecture.nextLecture.href}
+                      title={`Next lecture: ${lecture.nextLecture.title}`}
+                      aria-label={`Next lecture: ${lecture.nextLecture.title}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className={
+                        isLandscapeFullscreen
+                          ? "h-9 px-3 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-[#FACC15] active:text-slate-950 inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors"
+                          : "h-9 w-9 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-[#FACC15] active:text-slate-950 flex items-center justify-center transition-colors"
+                      }
+                    >
+                      <SkipForward className="h-4 w-4 shrink-0" />
+                      {isLandscapeFullscreen && <span>Next</span>}
+                    </Link>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={openMobileSettings}
+                    aria-label="Video settings"
+                    className="h-9 w-9 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Zone 2: Center Transport Controls (z-30) */}
+              <div
+                className={`absolute inset-0 z-30 flex items-center justify-center gap-10 pointer-events-none transition-opacity duration-200 ${
+                  showChrome ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                <button
+                  type="button"
+                  data-player-controls="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    skipBy(-SKIP_SECONDS);
+                  }}
+                  aria-label={`Rewind ${SKIP_SECONDS} seconds`}
+                  className={`h-11 w-11 shrink-0 rounded-full bg-black/45 backdrop-blur-md border border-white/[0.14] text-white active:scale-95 active:border-[#FACC15]/70 flex items-center justify-center transition-transform cursor-pointer ${
+                    showChrome ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
+                >
+                  <SkipBack5Icon className="h-6 w-6" />
+                </button>
+
+                <button
+                  type="button"
+                  data-player-controls="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePlayPause();
+                  }}
+                  aria-label={isPlaying ? "Pause lecture" : "Play lecture"}
+                  className={`h-14 w-14 shrink-0 rounded-full bg-black/50 backdrop-blur-md border border-white/25 ring-1 ring-[#FACC15]/35 active:ring-[#FACC15] focus-visible:ring-2 focus-visible:ring-[#FACC15] text-white active:scale-95 shadow-[0_6px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-all cursor-pointer ${
+                    isBuffering && isPlaying ? "opacity-0" : "opacity-100"
+                  } ${
+                    showChrome ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
+                >
+                  {isPlaying ? (
+                    <Pause className="h-6 w-6 fill-current" />
+                  ) : (
+                    <Play className="h-6 w-6 fill-current translate-x-[1.5px]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-player-controls="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    skipBy(SKIP_SECONDS);
+                  }}
+                  aria-label={`Forward ${SKIP_SECONDS} seconds`}
+                  className={`h-11 w-11 shrink-0 rounded-full bg-black/45 backdrop-blur-md border border-white/[0.14] text-white active:scale-95 active:border-[#FACC15]/70 flex items-center justify-center transition-transform cursor-pointer ${
+                    showChrome ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
+                >
+                  <SkipForward5Icon className="h-6 w-6" />
+                </button>
+              </div>
+
+              {/* Zone 3: Bottom Bar & Edge Scrubber (z-30) */}
+              <div
+                data-player-controls="true"
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-8 pb-2.5 flex flex-col gap-1 transition-opacity duration-200 ${
+                  isFullscreen
+                    ? "pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
+                    : "px-3"
+                } ${
+                  showChrome
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
+                }`}
+              >
+                {/* Top Row: Combined Tabular Timestamp + Utility Icons */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-medium tabular-nums select-none">
+                    <span className="text-white font-semibold">
+                      {formatVideoTime(mobileDisplayTime)}
+                    </span>
+                    <span className="text-white/[0.68]">
+                      {" "}
+                      / {formatVideoTime(duration)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
+                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                    >
+                      {effectiveVolume === 0 ? (
+                        <VolumeX className="h-[18px] w-[18px]" />
+                      ) : effectiveVolume < 0.5 ? (
+                        <Volume1 className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Volume2 className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleEnterPip()}
+                      aria-label="Picture-in-Picture mode"
+                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                    >
+                      <PictureInPicture2 className="h-[18px] w-[18px]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void toggleFullscreen()}
+                      aria-label={
+                        isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
+                      }
+                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                    >
+                      {isFullscreen ? (
+                        <Minimize2 className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Maximize2 className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bottom Row: Full-Width Edge Scrubber with 24px Touch Area & Floating Preview Pill */}
+                <div
+                  ref={mobileScrubTrackRef}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Seek video timeline"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.floor(duration)}
+                  aria-valuenow={Math.floor(mobileDisplayTime)}
+                  onPointerDown={handleMobileScrubDown}
+                  onPointerMove={handleMobileScrubMove}
+                  onPointerUp={handleMobileScrubUp}
+                  onPointerCancel={handleMobileScrubUp}
+                  className="relative w-full py-2.5 flex items-center cursor-pointer touch-none"
+                >
+                  {isScrubbing &&
+                    mobileScrubTime !== null &&
+                    mobileScrubPercent !== null && (
+                      <div
+                        style={{
+                          left: `${Math.min(92, Math.max(8, mobileScrubPercent))}%`,
+                        }}
+                        className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-full bg-black/75 backdrop-blur-md border border-white/[0.14] px-2.5 py-0.5 text-[11px] font-semibold text-[#FEF08A] tabular-nums shadow-lg"
+                      >
+                        {formatVideoTime(mobileScrubTime)}
+                      </div>
+                    )}
+
+                  <div
+                    className={`relative w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-150 ${
+                      isScrubbing ? "h-[5px]" : "h-[3px]"
+                    }`}
+                  >
+                    <div
+                      style={{ width: `${bufferedPercent}%` }}
+                      className="absolute inset-y-0 left-0 bg-white/35 rounded-full"
+                    />
+                    <div
+                      style={{
+                        width: `${mobileDisplayPercent}%`,
+                        background:
+                          "linear-gradient(90deg, #D97706 0%, #F59E0B 35%, #FACC15 75%, #FEF08A 100%)",
+                      }}
+                      className="absolute inset-y-0 left-0 rounded-full shadow-[0_0_10px_rgba(250,204,21,0.55)]"
+                    />
+                    {duration > 0 &&
+                      lecture.chapters &&
+                      lecture.chapters.map((chapter, idx) => {
+                        const pct = Math.min(
+                          100,
+                          Math.max(0, (chapter.time_seconds / duration) * 100)
+                        );
+                        return (
+                          <span
+                            key={`${chapter.time_seconds}-${idx}`}
+                            style={{ left: `${pct}%` }}
+                            className="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-black/55"
+                          />
+                        );
+                      })}
+                  </div>
+
+                  <span
+                    style={{ left: `${mobileDisplayPercent}%` }}
+                    className={`pointer-events-none absolute -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-[#FEF08A] ring-2 ring-[#F59E0B] shadow-[0_0_12px_rgba(250,204,21,0.85)] transition-transform duration-150 ${
+                      isScrubbing ? "scale-125" : "scale-95"
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* Mobile Settings Bottom Sheet (z-50) */}
+              {mobileSettingsOpen && (
+                <div
+                  data-player-controls="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeMobileSettings();
+                  }}
+                  className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
+                >
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Video player settings"
+                    onClick={(e) => e.stopPropagation()}
+                    className={`qoncepto-sheet-enter w-full bg-[#0F1219]/92 backdrop-blur-xl text-white shadow-[0_-12px_40px_rgba(0,0,0,0.65)] ${
+                      isLandscapeFullscreen
+                        ? "max-w-sm mx-auto mb-3 rounded-2xl border border-white/15 pb-2"
+                        : "rounded-t-2xl border-t border-white/15 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+                    }`}
+                  >
+                    {/* Top Drag Pill Indicator */}
+                    <div className="w-10 h-1 rounded-full bg-white/30 mx-auto my-2.5" />
+
+                    {mobileSettingsView === "main" ? (
+                      <div className="px-2 pb-1">
+                        <button
+                          type="button"
+                          onClick={() => setMobileSettingsView("quality")}
+                          className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between gap-3 active:bg-white/10 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-3 text-sm font-medium text-white">
+                            <SlidersHorizontal className="h-4 w-4 text-white/75 shrink-0" />
+                            <span>Quality</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-xs text-white/70">
+                            <span>{currentQualityLabel}</span>
+                            <ChevronRight className="h-4 w-4 text-white/50" />
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setMobileSettingsView("speed")}
+                          className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between gap-3 active:bg-white/10 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-3 text-sm font-medium text-white">
+                            <Gauge className="h-4 w-4 text-white/75 shrink-0" />
+                            <span>Playback Speed</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-xs text-white/70">
+                            <span>{currentSpeedLabel}</span>
+                            <ChevronRight className="h-4 w-4 text-white/50" />
+                          </span>
+                        </button>
+                      </div>
+                    ) : mobileSettingsView === "quality" ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setMobileSettingsView("main")}
+                          className="w-full min-h-[44px] px-3.5 border-b border-white/10 flex items-center gap-2 text-xs font-semibold text-white active:bg-white/10 transition-colors cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4 text-white/80" />
+                          <span>Quality</span>
+                        </button>
+                        <div className="max-h-[48vh] overflow-y-auto px-2 py-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectQuality(-1)}
+                            className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
+                              selectedQuality === -1
+                                ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
+                                : "text-white/90 active:bg-white/10"
+                            }`}
+                          >
+                            <span>
+                              Auto
+                              {activeAutoHeight && selectedQuality === -1
+                                ? ` (${activeAutoHeight}p)`
+                                : ""}
+                            </span>
+                            {selectedQuality === -1 && (
+                              <Check className="h-4 w-4 text-[#FACC15]" />
+                            )}
+                          </button>
+
+                          {qualityLevels.map((lvl) => {
+                            const isSelected = selectedQuality === lvl.index;
+                            return (
+                              <button
+                                key={lvl.index}
+                                type="button"
+                                onClick={() => handleSelectQuality(lvl.index)}
+                                className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
+                                    : "text-white/90 active:bg-white/10"
+                                }`}
+                              >
+                                <span>{lvl.height}p</span>
+                                {isSelected && (
+                                  <Check className="h-4 w-4 text-[#FACC15]" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setMobileSettingsView("main")}
+                          className="w-full min-h-[44px] px-3.5 border-b border-white/10 flex items-center gap-2 text-xs font-semibold text-white active:bg-white/10 transition-colors cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4 text-white/80" />
+                          <span>Playback Speed</span>
+                        </button>
+                        <div className="max-h-[48vh] overflow-y-auto px-2 py-1">
+                          {PLAYBACK_SPEEDS.map((rate) => {
+                            const isSelected = playbackRate === rate;
+                            return (
+                              <button
+                                key={rate}
+                                type="button"
+                                onClick={() => {
+                                  setPlaybackRate(rate);
+                                  closeMobileSettings();
+                                }}
+                                className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
+                                    : "text-white/90 active:bg-white/10"
+                                }`}
+                              >
+                                <span>
+                                  {rate === 1 ? "1x (Normal)" : `${rate}x`}
+                                </span>
+                                {isSelected && (
+                                  <Check className="h-4 w-4 text-[#FACC15]" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             /* ============================================================== */
-            /* FULL INLINE / FULLSCREEN CINEMA CONTROLS                       */
+            /* DESKTOP / TABLET (>= 768px) INLINE & FULLSCREEN CONTROLS       */
             /* ============================================================== */
             <>
               {/* Quick -5s / +5s Visual Skip Feedback Pill */}
               {skipFeedback && (
                 <div
                   key={skipFeedback.seq}
-                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 rounded-full bg-black/65 border border-[#FACC15]/40 px-3.5 py-2 text-xs font-bold text-[#FEF08A] backdrop-blur-md shadow-lg ${
+                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-10 flex items-center gap-1.5 rounded-full bg-black/65 border border-[#FACC15]/40 px-3.5 py-2 text-xs font-bold text-[#FEF08A] backdrop-blur-md shadow-lg ${
                     skipFeedback.direction === "back"
                       ? "left-8 sm:left-14"
                       : "right-8 sm:right-14"

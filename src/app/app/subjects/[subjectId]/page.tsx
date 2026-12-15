@@ -7,12 +7,7 @@ import {
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { getVideoCountsByUnitIds } from "@/lib/dal/content-access";
 import { isValidUuidLike } from "@/lib/security/crypto-edge";
-import { FloatingNavMenu } from "@/components/notes/FloatingNavMenu";
-import { SubjectHeader } from "@/components/subject/SubjectHeader";
-import { SubjectHero } from "@/components/subject/SubjectHero";
-import { SubjectStatsRow } from "@/components/subject/SubjectStatsRow";
-import { ResumeLearningBanner } from "@/components/subject/ResumeLearningBanner";
-import { SubjectWorkspaceGrid } from "@/components/subject/SubjectWorkspaceGrid";
+import { SubjectOverviewBento } from "@/components/subject/SubjectOverviewBento";
 import { PageTransition } from "@/components/ui/ViewTransitions";
 
 type PageProps = {
@@ -59,7 +54,7 @@ export default async function SubjectPage({ params }: PageProps) {
     redirect("/onboarding");
   }
 
-  const { university, college, course, department, semester } = context;
+  const { university, course, department, semester } = context;
 
   // Run subject, curriculum authorization, and note units in parallel
   const [subjectRes, curriculumRes, noteUnitsRes] = await Promise.all([
@@ -117,59 +112,26 @@ export default async function SubjectPage({ params }: PageProps) {
       ? await getVideoCountsByUnitIds(noteUnits, subject.code)
       : { countsByUnit: {}, totalVideos: 0, unitsWithVideos: 0 };
 
-  const studentName = user.fullName;
-
   return (
     <PageTransition>
-      <main className="min-h-screen bg-[#faf8ff] text-slate-900 antialiased selection:bg-indigo-500 selection:text-white pb-24">
-      {/* 1. Floating Nav Menu (matching the Notes workspace) */}
-      <FloatingNavMenu subjectId={subject.id} />
-
-      {/* 2. Sleek Top Header Bar */}
-      <SubjectHeader
+      <SubjectOverviewBento
+        subjectId={subject.id}
+        code={subject.code}
+        name={subject.name}
+        category={subject.category}
+        subjectType={subject.subject_type}
+        description={subject.description}
         universityName={university.short_name || university.name}
-        collegeName={college.name}
-        courseName={course.name}
-        departmentName={department.short_name || department.name}
+        departmentCode={department.short_name || department.name}
         semesterNumber={semester.semester_number}
-        studentName={studentName}
+        units={noteUnits.map((u) => ({
+          id: u.id,
+          unit_number: u.unit_number,
+          title: u.title,
+        }))}
+        videoLecturesCount={videoSummary.totalVideos}
+        unitsWithVideosCount={videoSummary.unitsWithVideos}
       />
-
-      {/* 3. Subject Hub Content */}
-      <div className="mx-auto max-w-[1560px] px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-12">
-        {/* Hero Subject Overview Banner */}
-        <SubjectHero
-          subjectId={subject.id}
-          code={subject.code}
-          name={subject.name}
-          category={subject.category}
-          subjectType={subject.subject_type}
-          description={subject.description}
-          universityName={university.short_name || university.name}
-          departmentCode={department.short_name || department.name}
-          semesterNumber={semester.semester_number}
-          units={noteUnits.map((u) => ({
-            id: u.id,
-            unit_number: u.unit_number,
-            title: u.title,
-          }))}
-        />
-
-        {/* 3 Real Stats Cards (Notes, Modules, PYQs) */}
-        <SubjectStatsRow unitsCount={totalUnits} />
-
-        {/* Continue Learning Resume Banner (renders ONLY if an actual in-progress session exists for this subject) */}
-        <ResumeLearningBanner subjectId={subject.id} />
-
-        {/* Study & Prepare Workspace Cards */}
-        <SubjectWorkspaceGrid
-          subjectId={subject.id}
-          unitsCount={totalUnits}
-          videoLecturesCount={videoSummary.totalVideos}
-          unitsWithVideosCount={videoSummary.unitsWithVideos}
-        />
-      </div>
-      </main>
     </PageTransition>
   );
 }

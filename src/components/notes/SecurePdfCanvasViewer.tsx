@@ -44,6 +44,9 @@ interface PageMeta {
 
 const MIN_ZOOM = 0.7;
 const MAX_ZOOM = 2.0;
+const MOBILE_MIN_ZOOM = 1.0;
+const MOBILE_MAX_ZOOM = 2.5;
+const MOBILE_PAGE_PILL_HIDE_MS = 5000;
 const ZOOM_STEP = 0.15;
 const MAX_SHEET_WIDTH = 660;
 const PDF_WORKER_URL = "/pdfjs/pdf.worker.min.mjs";
@@ -283,6 +286,7 @@ export function SecurePdfCanvasViewer({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null);
   const pageRefsMap = useRef<Map<number, HTMLDivElement>>(new Map());
+  const zoomWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pagesMeta, setPagesMeta] = useState<PageMeta[]>([]);
@@ -291,9 +295,35 @@ export function SecurePdfCanvasViewer({
 
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
   const [sheetWidth, setSheetWidth] = useState(MAX_SHEET_WIDTH);
+  const [mobilePagePillVisible, setMobilePagePillVisible] = useState(false);
+  const mobilePagePillTimerRef = useRef<number | null>(null);
   const shieldHoldTimerRef = useRef<number | null>(null);
   const isShieldedRef = useRef(false);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  const revealMobilePagePill = useCallback(() => {
+    setMobilePagePillVisible(true);
+    if (mobilePagePillTimerRef.current !== null) {
+      window.clearTimeout(mobilePagePillTimerRef.current);
+    }
+    mobilePagePillTimerRef.current = window.setTimeout(() => {
+      mobilePagePillTimerRef.current = null;
+      setMobilePagePillVisible(false);
+    }, MOBILE_PAGE_PILL_HIDE_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mobilePagePillTimerRef.current !== null) {
+        window.clearTimeout(mobilePagePillTimerRef.current);
+      }
+    };
+  }, []);
 
   // Sub-frame (<2ms) GPU-composited blur applied ONLY to the viewport-clipped PDF viewing pane
   // (NOT the 15,000px multi-canvas inner stack and with NO fullscreen backdrop-filter stall),
@@ -344,7 +374,7 @@ export function SecurePdfCanvasViewer({
     if (!scrollRootEl) return;
 
     const updateWidth = () => {
-      const horizontalPadding = window.innerWidth < 640 ? 32 : 80;
+      const horizontalPadding = window.innerWidth < 640 ? 24 : 80;
       const available = Math.max(
         260,
         scrollRootEl.clientWidth - horizontalPadding
@@ -357,6 +387,128 @@ export function SecurePdfCanvasViewer({
     observer.observe(scrollRootEl);
     return () => observer.disconnect();
   }, [scrollRootEl, isFocusMode]);
+
+  // Mobile two-finger pinch-to-zoom (60fps GPU scale preview -> crisp PDF.js re-render on release)
+  // plus auto-hiding mobile bottom-right page pill reveal on scroll.
+  useEffect(() => {
+    if (!scrollRootEl) return;
+
+    let pinch: {
+      startDist: number;
+      startZoom: number;
+      targetZoom: number;
+      midX: number;
+      midY: number;
+      startScrollLeft: number;
+      startScrollTop: number;
+    } | null = null;
+
+    const getTouchDistance = (t0: Touch, t1: Touch) =>
+      Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const [t0, t1] = [e.touches[0], e.touches[1]];
+      const dist = getTouchDistance(t0, t1);
+      if (dist < 10) return;
+
+      const rect = scrollRootEl.getBoundingClientRect();
+      const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+      pinch = {
+        startDist: dist,
+        startZoom: zoomRef.current,
+        targetZoom: zoomRef.current,
+        midX,
+        midY,
+        startScrollLeft: scrollRootEl.scrollLeft,
+        startScrollTop: scrollRootEl.scrollTop,
+      };
+
+      const wrapper = zoomWrapperRef.current;
+      if (wrapper) {
+        const wRect = wrapper.getBoundingClientRect();
+        const originX = Math.max(0, (t0.clientX + t1.clientX) / 2 - wRect.left);
+        const originY = Math.max(0, (t0.clientY + t1.clientY) / 2 - wRect.top);
+        wrapper.style.transformOrigin = `${originX}px ${originY}px`;
+        wrapper.style.willChange = "transform";
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      if (dist < 10) return;
+
+      const rawZoom = pinch.startZoom * (dist / pinch.startDist);
+      const clamped = Math.min(MOBILE_MAX_ZOOM, Math.max(MOBILE_MIN_ZOOM, rawZoom));
+      pinch.targetZoom = clamped;
+
+      const visualScale = clamped / pinch.startZoom;
+      const wrapper = zoomWrapperRef.current;
+      if (wrapper) {
+        wrapper.style.transform = `scale(${visualScale})`;
+      }
+    };
+
+    const commitPinch = () => {
+      if (!pinch) return;
+      const active = pinch;
+      pinch = null;
+
+      const wrapper = zoomWrapperRef.current;
+      if (wrapper) {
+        wrapper.style.transform = "";
+        wrapper.style.transformOrigin = "";
+        wrapper.style.willChange = "";
+      }
+
+      const committed = Number(active.targetZoom.toFixed(2));
+      if (Math.abs(committed - active.startZoom) >= 0.02) {
+        const ratio = committed / active.startZoom;
+        const nextLeft = Math.max(
+          0,
+          (active.startScrollLeft + active.midX) * ratio - active.midX
+        );
+        const nextTop = Math.max(
+          0,
+          (active.startScrollTop + active.midY) * ratio - active.midY
+        );
+        setZoom(committed);
+        window.requestAnimationFrame(() => {
+          scrollRootEl.scrollLeft = nextLeft;
+          scrollRootEl.scrollTop = nextTop;
+        });
+      }
+      revealMobilePagePill();
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinch && e.touches.length < 2) {
+        commitPinch();
+      }
+    };
+
+    const onScroll = () => {
+      revealMobilePagePill();
+    };
+
+    scrollRootEl.addEventListener("touchstart", onTouchStart, { passive: true });
+    scrollRootEl.addEventListener("touchmove", onTouchMove, { passive: false });
+    scrollRootEl.addEventListener("touchend", onTouchEnd, { passive: true });
+    scrollRootEl.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    scrollRootEl.addEventListener("scroll", onScroll, { passive: true });
+
+    return () => {
+      scrollRootEl.removeEventListener("touchstart", onTouchStart);
+      scrollRootEl.removeEventListener("touchmove", onTouchMove);
+      scrollRootEl.removeEventListener("touchend", onTouchEnd);
+      scrollRootEl.removeEventListener("touchcancel", onTouchEnd);
+      scrollRootEl.removeEventListener("scroll", onScroll);
+    };
+  }, [scrollRootEl, revealMobilePagePill]);
 
   // Instant Viewport-Only Privacy Blur:
   // Blurs ONLY the PDF viewing pane synchronously (<2ms GPU compositor pass) on focus loss
@@ -589,12 +741,19 @@ export function SecurePdfCanvasViewer({
 
   const totalPages = pagesMeta.length;
 
+  useEffect(() => {
+    if (totalPages > 0) {
+      queueMicrotask(() => revealMobilePagePill());
+    }
+  }, [totalPages, revealMobilePagePill]);
+
   const handlePageVisible = useCallback(
     (pageNumber: number) => {
       setCurrentPage(pageNumber);
       onActivePageChange?.(pageNumber);
+      revealMobilePagePill();
     },
-    [onActivePageChange]
+    [onActivePageChange, revealMobilePagePill]
   );
 
   const scrollToPage = useCallback(
@@ -659,7 +818,7 @@ export function SecurePdfCanvasViewer({
           willChange: "filter",
           contain: "paint",
         }}
-        className="relative flex-1 min-w-0 overflow-y-auto overflow-x-auto px-4 sm:px-10 py-8"
+        className="relative flex-1 min-w-0 overflow-y-auto overflow-x-auto px-3 sm:px-10 py-5 sm:py-8"
       >
         {/* Optional locked lecture video surface (only rendered when topic has a video) */}
         {topSlot}
@@ -693,10 +852,11 @@ export function SecurePdfCanvasViewer({
         ) : pdfDoc && pagesMeta.length > 0 ? (
           <div className="relative w-full pb-12">
             <div
+              ref={zoomWrapperRef}
               style={{
                 width: `${Math.max(240, Math.round(sheetWidth * zoom))}px`,
               }}
-              className="mx-auto space-y-6"
+              className="mx-auto space-y-5 sm:space-y-6"
             >
               {pagesMeta.map((meta) => (
                 <LazyPdfSheet
@@ -720,10 +880,23 @@ export function SecurePdfCanvasViewer({
         )}
       </div>
 
-      {/* Right Vertical Floating Control Pill (stays crisp outside the blurred viewing pane) */}
+      {/* Mobile Auto-Hiding Bottom-Right Page Indicator (hides after 5s of static screen) */}
+      {pdfDoc && totalPages > 0 && (
+        <div
+          aria-live="polite"
+          aria-label={`Page ${currentPage} of ${totalPages}`}
+          className={`md:hidden pointer-events-none fixed right-3.5 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 rounded-full bg-slate-900/75 backdrop-blur-md px-2.5 py-1 font-mono text-[11px] font-medium text-white/95 tabular-nums shadow-[0_4px_14px_rgba(15,23,42,0.18)] ring-1 ring-white/10 transition-opacity duration-300 ${
+            mobilePagePillVisible ? "opacity-100" : "opacity-0"
+          }`}
+        >
+          {currentPage} / {totalPages}
+        </div>
+      )}
+
+      {/* Right Vertical Floating Control Pill — Desktop/Tablet only (stays crisp outside the blurred viewing pane) */}
       <aside
         aria-label="Reader controls"
-        className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)]"
+        className="hidden md:flex fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)]"
       >
         {/* 1. Reader Actions */}
         <button

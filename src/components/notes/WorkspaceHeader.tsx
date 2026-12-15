@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { ArrowLeft, Building2, School, ChevronDown } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { StudentHeaderName, UserMenu } from "@/components/auth/UserMenu";
+import { FadeHeaderShell } from "@/components/ui/FadeHeaderShell";
 
 type WorkspaceHeaderProps = {
   subjectId: string;
@@ -34,64 +35,82 @@ export function WorkspaceHeader({
   const resolvedBackHref = backHref ?? `/app/subjects/${subjectId}`;
 
   return (
-    <header className="h-20 bg-white/80 backdrop-blur-md border-b border-slate-100 sticky top-0 z-40 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 transition-all">
-      {/* Left side: Back Button & Academic Subject Breadcrumb */}
-      <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
-        <Link
-          href={resolvedBackHref}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200/80 shadow-xs hover:shadow-sm hover:border-slate-300 text-slate-700 text-xs font-semibold transition-all active:scale-95 shrink-0"
-          title={backTitle}
-        >
-          <ArrowLeft className="h-4 w-4 text-slate-500" />
-          <span className="hidden sm:inline">{backLabel}</span>
-        </Link>
+    <FadeHeaderShell surface="dashboard" className="z-40">
+      <div className="h-14 sm:h-[68px] px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5 sm:gap-4">
+        {/* Left: Minimal Back + Subject Context */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <Link
+            href={resolvedBackHref}
+            title={backTitle}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors shrink-0"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{backLabel}</span>
+          </Link>
 
-        {/* University, College, Subject Chip */}
-        <div className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100/80 border border-slate-200/60 text-slate-600 text-xs font-medium truncate max-w-xl">
-          <Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-          <div className="flex items-center gap-1.5 truncate">
-            <span className="font-semibold text-slate-900 truncate">
+          <span
+            aria-hidden="true"
+            className="h-3.5 w-px bg-slate-200/90 shrink-0"
+          />
+
+          <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <span className="hidden xl:inline text-slate-500 truncate max-w-[150px]">
               {universityName}
             </span>
-            <span className="text-slate-300">·</span>
-            <span className="text-slate-500 truncate hidden lg:inline max-w-[160px]">
+            <span className="hidden xl:inline text-slate-300 shrink-0">·</span>
+            <span
+              className="hidden 2xl:inline text-slate-400 truncate max-w-[160px]"
+              title={collegeName}
+            >
               {collegeName}
             </span>
-            <span className="text-slate-300 hidden lg:inline">·</span>
-            <span className="text-indigo-600 font-bold truncate max-w-[200px]">
+            <span className="hidden 2xl:inline text-slate-300 shrink-0">·</span>
+            <span className="font-semibold text-slate-900 truncate">
               {subjectName}
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-extrabold text-[10px] shrink-0">
+            <span className="hidden sm:inline font-mono text-[11px] font-medium text-[#5B4DFF] shrink-0">
               {subjectCode}
             </span>
           </div>
         </div>
-      </div>
 
-      {/* Right side: Academic Pill & Student Profile */}
-      <div className="flex items-center gap-3 shrink-0">
-        <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium transition-colors">
-          <School className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-          <span className="font-semibold text-slate-800">
-            {courseName} · {departmentCode} · Sem {semesterNumber}
-          </span>
-          <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-        </div>
+        {/* Right: Concise Academic Meta & Profile */}
+        <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+          <div className="font-mono text-[11px] font-medium text-slate-600 tabular-nums whitespace-nowrap">
+            <span className="hidden lg:inline font-sans text-xs text-slate-500">
+              {courseName}
+              <span className="mx-1.5 text-slate-300">·</span>
+            </span>
+            <span className="text-slate-800 font-semibold">
+              {departmentCode}
+            </span>
+            <span className="mx-1 text-slate-300">·</span>
+            <span className="text-[#5B4DFF]">
+              <span className="sm:hidden">S{semesterNumber}</span>
+              <span className="hidden sm:inline">Sem {semesterNumber}</span>
+            </span>
+          </div>
 
-        <div className="flex items-center gap-3 pl-3 border-l border-slate-200">
-          <UserMenu studentName={studentName} />
-          {studentName && (
-            <div className="hidden sm:flex flex-col text-left">
-              <span className="text-xs font-bold text-slate-800 leading-tight">
-                <StudentHeaderName fallbackName={studentName} />
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium">
-                {departmentCode} Student
-              </span>
-            </div>
-          )}
+          <span
+            aria-hidden="true"
+            className="h-4 w-px bg-slate-200/90 shrink-0"
+          />
+
+          <div className="flex items-center gap-2.5">
+            <UserMenu studentName={studentName} />
+            {studentName && (
+              <div className="hidden md:flex flex-col text-left">
+                <span className="text-xs font-semibold text-slate-900 leading-tight">
+                  <StudentHeaderName fallbackName={studentName} />
+                </span>
+                <span className="text-[10.5px] text-slate-400 font-medium">
+                  {departmentCode} Student
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </header>
+    </FadeHeaderShell>
   );
 }

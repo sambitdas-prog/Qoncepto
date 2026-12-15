@@ -298,10 +298,10 @@ export function NotesWorkspaceClient({
 
   return (
     <div className="h-screen h-[100dvh] w-full overflow-hidden flex flex-col bg-[#F4F5F7] text-slate-900 antialiased">
-      {/* A. Minimal Top Header */}
-      <header className="h-13 shrink-0 bg-white/95 backdrop-blur-sm border-b border-slate-200/75 px-4 flex items-center justify-between gap-3 z-20">
+      {/* A. Minimal Top Header (fade edge, no solid border) */}
+      <header className="relative h-13 shrink-0 bg-[#F4F5F7]/90 backdrop-blur-md px-3.5 sm:px-5 flex items-center justify-between gap-2.5 z-20">
         {/* Left: Compact ← Chapters + hairline divider + minimal breadcrumb */}
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             href={`/app/subjects/${subjectId}/notes`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors shrink-0"
@@ -312,14 +312,14 @@ export function NotesWorkspaceClient({
 
           <span
             aria-hidden="true"
-            className="h-4 w-px bg-slate-200 shrink-0"
+            className="h-3.5 w-px bg-slate-200/90 shrink-0"
           />
 
           <nav
             aria-label="Breadcrumb"
             className="flex items-center gap-1.5 text-xs min-w-0"
           >
-            <span className="text-slate-500 truncate max-w-[160px] sm:max-w-[260px]">
+            <span className="text-slate-500 truncate max-w-[115px] sm:max-w-[240px]">
               {subjectName}
             </span>
             <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
@@ -330,7 +330,7 @@ export function NotesWorkspaceClient({
         </div>
 
         {/* Right: Video Lectures shortcut (when unit has lectures) + PanelLeft toggle */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {activeUnit && unitHasVideos && (
             <Link
               href={
@@ -340,10 +340,11 @@ export function NotesWorkspaceClient({
                     )}`
                   : `/app/subjects/${subjectId}/videos/${activeUnit.unit_number}`
               }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-violet-200 hover:bg-violet-50 hover:text-violet-700 transition-colors"
+              aria-label="Open video lectures"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200/60 hover:text-[#5B4DFF] transition-colors"
             >
-              <Video className="h-3.5 w-3.5 text-violet-600" />
-              <span className="hidden sm:inline">Video Lectures</span>
+              <Video className="h-4 w-4 text-[#5B4DFF]" />
+              <span className="hidden sm:inline">Lectures</span>
             </Link>
           )}
 
@@ -352,11 +353,17 @@ export function NotesWorkspaceClient({
             onClick={handleToggleSidebar}
             aria-label="Toggle chapter topics sidebar"
             title="Toggle chapter topics"
-            className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Smooth Fade-Out Edge Instead of Solid Border */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-full h-5 bg-gradient-to-b from-[#F4F5F7]/90 via-[#F4F5F7]/40 to-transparent"
+        />
       </header>
 
       {/* Main Two-Pane Body */}

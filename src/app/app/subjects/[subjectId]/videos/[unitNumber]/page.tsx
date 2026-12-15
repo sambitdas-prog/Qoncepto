@@ -157,7 +157,7 @@ export default async function ChapterVideosPlaylistPage({
 
   return (
     <PageTransition>
-      <main className="min-h-screen bg-[#faf8ff] text-slate-900 antialiased selection:bg-amber-300 selection:text-slate-950">
+      <main className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased selection:bg-amber-300 selection:text-slate-950">
         <WorkspaceHeader
           subjectId={subject.id}
           subjectName={subject.name}

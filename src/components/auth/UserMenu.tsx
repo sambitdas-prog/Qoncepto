@@ -86,7 +86,7 @@ export function UserMenu({
         aria-label="Open user menu"
         aria-expanded={open}
         aria-haspopup="menu"
-        className="w-9 h-9 rounded-full ring-2 ring-slate-100 hover:ring-[#5B4DFF]/40 transition-all flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#5B4DFF] to-[#402ae6] text-white text-xs font-extrabold shadow-2xs cursor-pointer"
+        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full ring-1 ring-slate-200/80 hover:ring-[#5B4DFF]/40 transition-all flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#5B4DFF] to-[#402ae6] text-white text-[11px] sm:text-xs font-bold shadow-2xs cursor-pointer"
       >
         {resolvedAvatarUrl ? (
           // eslint-disable-next-line @next/next/no-img-element

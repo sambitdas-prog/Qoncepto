@@ -9,7 +9,6 @@ import {
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { getTopicCountsByUnitIds } from "@/lib/dal/content-access";
 import { isValidUuidLike } from "@/lib/security/crypto-edge";
-import { WorkspaceHeader } from "@/components/notes/WorkspaceHeader";
 import {
   ChaptersGridClient,
   type ChapterGridItem,
@@ -48,7 +47,7 @@ export default async function NotesChaptersPage({ params }: PageProps) {
     redirect("/onboarding");
   }
 
-  const { university, college, course, department, semester } = context;
+  const { university, course, department, semester } = context;
 
   // Parallelize subject lookup, curriculum access authorization, and active chapter units
   const [subjectRes, accessRes, unitsRes] = await Promise.all([
@@ -103,56 +102,37 @@ export default async function NotesChaptersPage({ params }: PageProps) {
 
   return (
     <PageTransition>
-      <main className="min-h-screen bg-[#faf8ff] text-slate-900 antialiased selection:bg-indigo-500 selection:text-white">
-      <WorkspaceHeader
-        subjectId={subject.id}
-        subjectName={subject.name}
-        subjectCode={subject.code}
-        universityName={university.short_name || university.name}
-        collegeName={college.name}
-        courseName={course.name}
-        departmentCode={department.short_name || department.name}
-        semesterNumber={semester.semester_number}
-        studentName={user.fullName}
-        backHref={`/app/subjects/${subject.id}`}
-        backLabel="Back"
-        backTitle="Back to Subject Overview"
-      />
-
-      <div className="mx-auto max-w-[1560px] px-4 sm:px-6 lg:px-8 pt-7 sm:pt-9">
-        {chapters.length === 0 ? (
-          <div className="flex min-h-[380px] items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white">
-            <div className="max-w-sm px-6 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                <BookOpen className="h-6 w-6" />
-              </div>
-              <h2 className="mt-5 text-xl font-bold text-slate-900">
-                Notes coming soon
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
-                Study notes and chapters for {subject.name} are currently being
-                organized.
-              </p>
-              <Link
-                href={`/app/subjects/${subject.id}`}
-                className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Back to Subject</span>
-              </Link>
+      {chapters.length === 0 ? (
+        <div className="flex flex-1 min-h-[340px] items-center justify-center rounded-[24px] border border-dashed border-[#E2E8F0] bg-white">
+          <div className="max-w-sm px-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-emerald-50 text-emerald-600">
+              <BookOpen className="h-5 w-5" />
             </div>
+            <h2 className="mt-4 text-lg font-extrabold text-[#171B2A]">
+              Notes are not uploaded yet
+            </h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#64748B]">
+              Chapter notes for {subject.name} have not been uploaded yet. Once
+              uploaded, you can access them right from here.
+            </p>
+            <Link
+              href={`/app/subjects/${subject.id}`}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-[#171B2A] transition-colors hover:bg-slate-100"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Subject</span>
+            </Link>
           </div>
-        ) : (
-          <ChaptersGridClient
-            subjectId={subject.id}
-            subjectCode={subject.code}
-            subjectName={subject.name}
-            semesterNumber={semester.semester_number}
-            chapters={chapters}
-          />
-        )}
-      </div>
-      </main>
+        </div>
+      ) : (
+        <ChaptersGridClient
+          subjectId={subject.id}
+          subjectCode={subject.code}
+          subjectName={subject.name}
+          semesterNumber={semester.semester_number}
+          chapters={chapters}
+        />
+      )}
     </PageTransition>
   );
 }

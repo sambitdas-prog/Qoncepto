@@ -1,31 +1,39 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { CurriculumSubject } from "@/lib/academic/student-context";
+import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+
+export type SubjectUpdateType =
+  | "video"
+  | "notes"
+  | "ppt"
+  | "short_notes"
+  | "announcement";
 
 export type SubjectUpdateItem = {
   id: string;
   subjectId: string;
   subjectName: string;
   subjectCode: string;
-  type: "video" | "pyq" | "notes" | "syllabus";
+  type: SubjectUpdateType;
   title: string;
-  timestamp: string;
   href: string;
   createdAt: number;
 };
 
-export const FEED_UPDATE_EVENT = "qoncepto:feed-update";
+interface RealtimeBroadcastPayload {
+  id?: string;
+  subject_id?: string;
+  unit_number?: number | null;
+  topic_id?: string | null;
+  update_type?: string;
+  title?: string;
+  created_at?: string;
+}
 
-const EMPTY_FEED: readonly SubjectUpdateItem[] = Object.freeze([]);
-
-let cachedRawFeed: string | null = null;
-let cachedFeedItems: readonly SubjectUpdateItem[] = EMPTY_FEED;
-
-/**
- * Format relative time (e.g. "Just now", "5m ago", "2h ago", "Yesterday")
- */
 export function formatRelativeTime(timestampMs: number): string {
-  const diffSec = Math.floor((Date.now() - timestampMs) / 1000);
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
   if (diffSec < 60) return "Just now";
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m ago`;
@@ -33,115 +41,159 @@ export function formatRelativeTime(timestampMs: number): string {
   if (diffHour < 24) return `${diffHour}h ago`;
   const diffDays = Math.floor(diffHour / 24);
   if (diffDays === 1) return "Yesterday";
-  if (diffDays < 7) return `${diffDays} days ago`;
+  if (diffDays < 7) return `${diffDays}d ago`;
   return new Date(timestampMs).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
   });
 }
 
-/**
- * Reads real-time feed updates from localStorage with snapshot caching
- */
-export function getRealtimeFeed(subjectIds: string[]): readonly SubjectUpdateItem[] {
-  if (typeof window === "undefined" || !subjectIds || subjectIds.length === 0) {
-    return EMPTY_FEED;
+function normalizeType(raw?: string): SubjectUpdateType {
+  if (
+    raw === "video" ||
+    raw === "notes" ||
+    raw === "ppt" ||
+    raw === "short_notes" ||
+    raw === "announcement"
+  ) {
+    return raw;
   }
+  return "notes";
+}
 
-  try {
-    const raw = localStorage.getItem("qoncepto_realtime_feed");
-    if (raw === cachedRawFeed) {
-      return cachedFeedItems;
-    }
-
-    if (!raw) {
-      cachedRawFeed = null;
-      cachedFeedItems = EMPTY_FEED;
-      return EMPTY_FEED;
-    }
-
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      cachedRawFeed = raw;
-      cachedFeedItems = EMPTY_FEED;
-      return EMPTY_FEED;
-    }
-
-    // Filter to only updates belonging to the student's active subjects
-    const relevant = parsed
-      .filter((item: SubjectUpdateItem) => subjectIds.includes(item.subjectId))
-      .sort((a: SubjectUpdateItem, b: SubjectUpdateItem) => b.createdAt - a.createdAt)
-      .slice(0, 5);
-
-    const frozen = Object.freeze(relevant);
-    cachedRawFeed = raw;
-    cachedFeedItems = frozen;
-    return frozen;
-  } catch {
-    return EMPTY_FEED;
+function buildBroadcastHref(
+  subjectId: string,
+  type: SubjectUpdateType,
+  unitNumber: number | null,
+  topicId: string | null
+): string {
+  if (type === "video" && unitNumber && topicId) {
+    return `/app/subjects/${subjectId}/videos/${unitNumber}/${topicId}`;
   }
+  if (type === "video" && unitNumber) {
+    return `/app/subjects/${subjectId}/videos/${unitNumber}`;
+  }
+  if (type === "notes" && unitNumber) {
+    return `/app/subjects/${subjectId}/notes/${unitNumber}`;
+  }
+  return `/app/subjects/${subjectId}`;
 }
 
 /**
- * Subscribes to real-time feed broadcast events
+ * Real-time batch updates broadcaster hook.
+ * - Dormant (`[]`, zero network/WebSocket usage) when `hasPurchasedBatch` is false.
+ * - For purchased semester/subject batch students, streams live `INSERT` broadcasts
+ *   from `public.batch_update_broadcasts` via Supabase Realtime and resyncs on tab focus.
  */
-export function subscribeFeed(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-
-  window.addEventListener("storage", callback);
-  window.addEventListener(FEED_UPDATE_EVENT, callback);
-
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(FEED_UPDATE_EVENT, callback);
-  };
-}
-
-/**
- * Pushes a generic real-time update for a subject (notes, video lecture, pyq, or syllabus).
- * Can be called whenever an upload or announcement occurs.
- */
-export function pushSubjectUpdate(
-  payload: Omit<SubjectUpdateItem, "id" | "createdAt" | "timestamp">
-): SubjectUpdateItem {
-  const now = Date.now();
-  const newItem: SubjectUpdateItem = {
-    ...payload,
-    id: `upd-${now}-${Math.random().toString(36).substring(2, 6)}`,
-    createdAt: now,
-    timestamp: "Just now",
-  };
-
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("qoncepto_realtime_feed");
-      const current: SubjectUpdateItem[] = raw ? JSON.parse(raw) : [];
-      const updated = [newItem, ...current].slice(0, 20); // keep last 20
-      localStorage.setItem("qoncepto_realtime_feed", JSON.stringify(updated));
-    } catch {
-      // ignore storage error
-    }
-
-    window.dispatchEvent(new Event(FEED_UPDATE_EVENT));
-    window.dispatchEvent(new Event("storage"));
-  }
-
-  return newItem;
-}
-
-/**
- * React hook to reactively subscribe to generic real-time subject updates.
- */
-export function useRealtimeSubjectUpdates(
-  subjectIds: string[]
-): readonly SubjectUpdateItem[] {
-  const getSnapshot = useCallback(() => {
-    return getRealtimeFeed(subjectIds);
-  }, [subjectIds]);
-
-  return useSyncExternalStore(
-    subscribeFeed,
-    getSnapshot,
-    () => EMPTY_FEED
+export function useBatchUpdatesBroadcaster({
+  hasPurchasedBatch,
+  semesterNumber,
+  purchasedSubjectIds,
+  subjects,
+  initialUpdates,
+}: {
+  hasPurchasedBatch: boolean;
+  semesterNumber: number;
+  purchasedSubjectIds: string[];
+  subjects: CurriculumSubject[];
+  initialUpdates: SubjectUpdateItem[];
+}): SubjectUpdateItem[] {
+  const [updates, setUpdates] = useState<SubjectUpdateItem[]>(
+    hasPurchasedBatch ? initialUpdates : []
   );
+
+  const purchasedSet = useMemo(
+    () => new Set(purchasedSubjectIds),
+    [purchasedSubjectIds]
+  );
+  const subjectMap = useMemo(
+    () => new Map(subjects.map((s) => [s.id, s])),
+    [subjects]
+  );
+
+  useEffect(() => {
+    if (!hasPurchasedBatch || purchasedSubjectIds.length === 0) {
+      queueMicrotask(() => setUpdates([]));
+      return;
+    }
+
+    const supabase = createBrowserSupabaseClient();
+    const channel = supabase
+      .channel(`qoncepto-batch-updates-sem-${semesterNumber}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "batch_update_broadcasts",
+          filter: `semester_number=eq.${semesterNumber}`,
+        },
+        (payload) => {
+          const row = (payload.new ?? {}) as RealtimeBroadcastPayload;
+          if (!row.id || !row.subject_id || !row.title) return;
+          if (!purchasedSet.has(row.subject_id)) return;
+          const subj = subjectMap.get(row.subject_id);
+          if (!subj) return;
+
+          const type = normalizeType(row.update_type);
+          const nextItem: SubjectUpdateItem = {
+            id: row.id,
+            subjectId: subj.id,
+            subjectName: subj.name,
+            subjectCode: subj.code,
+            type,
+            title: row.title,
+            href: buildBroadcastHref(
+              subj.id,
+              type,
+              typeof row.unit_number === "number" ? row.unit_number : null,
+              typeof row.topic_id === "string" ? row.topic_id : null
+            ),
+            createdAt: row.created_at ? Date.parse(row.created_at) : Date.now(),
+          };
+
+          setUpdates((prev) => {
+            if (prev.some((item) => item.id === nextItem.id)) return prev;
+            return [nextItem, ...prev].slice(0, 10);
+          });
+        }
+      )
+      .subscribe();
+
+    const syncOnVisible = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch("/api/dashboard/updates", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          hasPurchasedBatch?: boolean;
+          updates?: SubjectUpdateItem[];
+        };
+        if (json.hasPurchasedBatch && Array.isArray(json.updates)) {
+          setUpdates(json.updates);
+        } else {
+          setUpdates([]);
+        }
+      } catch {
+        // Silent network retry next focus
+      }
+    };
+
+    document.addEventListener("visibilitychange", syncOnVisible);
+
+    return () => {
+      document.removeEventListener("visibilitychange", syncOnVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [
+    hasPurchasedBatch,
+    semesterNumber,
+    purchasedSubjectIds.length,
+    purchasedSet,
+    subjectMap,
+  ]);
+
+  return hasPurchasedBatch ? updates : [];
 }

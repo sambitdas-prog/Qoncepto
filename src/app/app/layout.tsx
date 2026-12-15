@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SingleSessionGuard } from "@/components/auth/SingleSessionGuard";
+import { StudentWorkspaceFrame } from "@/components/dashboard/StudentWorkspaceFrame";
 import { StudentProfileProvider } from "@/components/profile/StudentProfileContext";
+import { getStudentBatchUpdates } from "@/lib/academic/batch-updates";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
 import {
   getCurriculumSubjectsWithNotes,
@@ -40,6 +42,12 @@ export default async function StudentLayout({
     context.department.id
   );
 
+  const batchUpdates = await getStudentBatchUpdates(
+    user.id,
+    context.semester.semester_number,
+    subjects
+  );
+
   return (
     <StudentProfileProvider
       student={{
@@ -59,7 +67,22 @@ export default async function StudentLayout({
       subjects={subjects}
     >
       <SingleSessionGuard />
-      {children}
+      <StudentWorkspaceFrame
+        studentName={user.fullName}
+        firstName={user.firstName}
+        studentEmail={user.email}
+        avatarUrl={user.avatarUrl}
+        universityName={context.university.short_name || context.university.name}
+        collegeName={context.college.name}
+        departmentCode={context.department.short_name || context.department.name}
+        semesterNumber={context.semester.semester_number}
+        subjects={subjects}
+        hasPurchasedBatch={batchUpdates.hasPurchasedBatch}
+        purchasedSubjectIds={batchUpdates.purchasedSubjectIds}
+        initialUpdates={batchUpdates.updates}
+      >
+        {children}
+      </StudentWorkspaceFrame>
     </StudentProfileProvider>
   );
 }

@@ -1,0 +1,580 @@
+"use client";
+
+import { Suspense, useMemo, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { motion } from "motion/react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  FileText,
+  History,
+  PlayCircle,
+  Presentation,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  getSubjectProgress,
+  useOverallProgress,
+  useSubjectProgress,
+} from "@/lib/academic/progress-store";
+import type { CurriculumSubject } from "@/lib/academic/student-context";
+import { getSubjectVisual } from "@/lib/academic/subject-visuals";
+import { getChapterAccentPalette } from "@/lib/notes/chapter-colors";
+import type { WorkspaceNavTab } from "./StudentWorkspaceFrame";
+
+type CourseFilter = "all" | "active" | "completed";
+type UnuploadedTab = "pyqs" | "ppts" | "short-notes";
+
+export interface StudentDashboardShellProps {
+  courseName: string;
+  semesterNumber: number;
+  subjects: CurriculumSubject[];
+}
+
+const SPRING_SNAPPY = { type: "spring" as const, stiffness: 360, damping: 28 };
+
+const RESOURCE_META: Record<
+  UnuploadedTab,
+  {
+    heading: string;
+    subtitle: string;
+    ctaHint: string;
+    emptyTitle: string;
+    emptyBody: (subjectName: string) => string;
+    icon: typeof History;
+    iconBoxCls: string;
+  }
+> = {
+  pyqs: {
+    heading: "Previous Year Questions",
+    subtitle: "PYQ Archive",
+    ctaHint: "PYQs",
+    emptyTitle: "PYQs are not uploaded yet",
+    emptyBody: (subjectName) =>
+      `Previous year question papers for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
+    icon: History,
+    iconBoxCls: "bg-orange-50 text-orange-600",
+  },
+  ppts: {
+    heading: "Teacher PPTs",
+    subtitle: "Lecture Decks",
+    ctaHint: "PPTs",
+    emptyTitle: "Teacher PPTs are not uploaded yet",
+    emptyBody: (subjectName) =>
+      `Lecture PPT decks for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
+    icon: Presentation,
+    iconBoxCls: "bg-sky-50 text-sky-600",
+  },
+  "short-notes": {
+    heading: "Short Notes",
+    subtitle: "Exam-Eve Ready",
+    ctaHint: "Short Notes",
+    emptyTitle: "Short Notes are not uploaded yet",
+    emptyBody: (subjectName) =>
+      `Chapter short notes for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
+    icon: FileText,
+    iconBoxCls: "bg-rose-50 text-rose-600",
+  },
+};
+
+function BentoSubjectCard({
+  subject,
+  index,
+  href,
+  onSelect,
+  ctaHint,
+}: {
+  subject: CurriculumSubject;
+  index: number;
+  href?: string;
+  onSelect?: () => void;
+  ctaHint?: string;
+}) {
+  const progress = useSubjectProgress(subject.id);
+  const Icon = getSubjectVisual(subject, index).icon;
+  const palette = getChapterAccentPalette(0, 1, subject.code || subject.id);
+
+  const totalUnits = subject.noteUnitsCount;
+  const completedUnits = Math.min(totalUnits, progress.completedUnits.length);
+  const percent =
+    totalUnits > 0
+      ? Math.min(100, Math.round((completedUnits / totalUnits) * 100))
+      : 0;
+  const isComplete = totalUnits > 0 && percent >= 100;
+  const estHours = Math.max(8, totalUnits * 4);
+
+  const colorVars = {
+    "--chapter-cap": palette.capHex,
+    "--chapter-bar": palette.barHex,
+    "--chapter-hover-bg": palette.hoverBgHex,
+    "--chapter-hover-border": palette.hoverBorderHex,
+    "--chapter-aura": palette.auraHex,
+    "--chapter-glow-rgb": palette.glowRgb,
+    "--chapter-click-bg": palette.clickBgHex,
+    "--chapter-click-border": palette.clickBorderHex,
+  } as CSSProperties;
+
+  const wrapperClass =
+    "group relative block h-full w-full text-left rounded-[18px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC]";
+
+  const body = (
+    <>
+      {/* Matching Diffused Backside Aura on Hover */}
+      <span
+        aria-hidden="true"
+        style={{
+          background:
+            "radial-gradient(circle at 75% 25%, var(--chapter-aura), var(--chapter-hover-bg) 56%, transparent 78%)",
+        }}
+        className="pointer-events-none absolute -inset-1.5 z-0 rounded-[22px] blur-lg transform-gpu opacity-0 scale-95 transition-all duration-300 ease-out group-hover:opacity-45 group-hover:scale-[1.02] group-active:opacity-30 group-active:scale-100 motion-reduce:hidden"
+      />
+
+      <div className="chapter-card relative z-10 h-full w-full rounded-[18px] border p-3.5 flex flex-col justify-between gap-3 overflow-hidden transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1 group-hover:scale-[1.01] group-active:scale-[0.985]">
+        {/* Row 1: Compact Icon Tile + Dynamic OKLCH Code Pill + Action Arrow */}
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              style={{
+                backgroundColor: palette.hoverBgHex,
+                color: palette.capHex,
+              }}
+              className="chapter-card-icon h-9 w-9 rounded-[11px] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+            >
+              <Icon className="h-[17px] w-[17px]" />
+            </div>
+            <div className="min-w-0 flex items-center gap-1.5">
+              <span
+                style={{
+                  backgroundColor: palette.hoverBgHex,
+                  borderColor: palette.hoverBorderHex,
+                  color: palette.capHex,
+                }}
+                className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums"
+              >
+                {subject.code}
+              </span>
+              {ctaHint && (
+                <span className="font-mono text-[9.5px] font-medium text-slate-400 truncate">
+                  {ctaHint}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <span className="chapter-card-open flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100/80 text-slate-400 transition-colors">
+            <ArrowUpRight className="h-3 w-3 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </span>
+        </div>
+
+        {/* Row 2: Subject Title */}
+        <div>
+          <h3 className="chapter-card-title text-[14px] font-bold tracking-[-0.015em] text-[#171B2A] leading-snug line-clamp-1 transition-colors">
+            {subject.name}
+          </h3>
+        </div>
+
+        {/* Row 3: Compact 2-Cell Bento Metrics + Dynamic Progress */}
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="rounded-[10px] bg-slate-50/90 border border-slate-100 px-2 py-1.5 flex items-center gap-1.5">
+              <BookOpen className="h-3 w-3 text-slate-400 shrink-0" />
+              <span className="font-mono text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
+                {totalUnits} {totalUnits === 1 ? "Unit" : "Units"}
+              </span>
+            </div>
+
+            <div className="rounded-[10px] bg-slate-50/90 border border-slate-100 px-2 py-1.5 flex items-center gap-1.5">
+              <Clock className="h-3 w-3 text-slate-400 shrink-0" />
+              <span className="font-mono text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
+                ~{estHours}h
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span className="inline-flex items-center gap-1 text-[#64748B] font-medium">
+                <CheckCircle2 className="h-2.5 w-2.5 text-slate-400" />
+                <span>
+                  {completedUnits}/{totalUnits}
+                </span>
+              </span>
+              <span
+                style={{
+                  color: isComplete
+                    ? "#171B2A"
+                    : percent > 0
+                      ? palette.capHex
+                      : undefined,
+                }}
+                className={`font-mono font-bold tabular-nums ${
+                  percent === 0 ? "text-slate-400" : ""
+                }`}
+              >
+                {percent}%
+              </span>
+            </div>
+            <div className="h-[4px] w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                style={{
+                  width: `${percent}%`,
+                  backgroundColor: isComplete ? "#171B2A" : palette.barHex,
+                }}
+                className="h-full rounded-full transition-all duration-500"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        onClick={onSelect}
+        style={colorVars}
+        className={wrapperClass}
+      >
+        {body}
+      </button>
+    );
+  }
+
+  return (
+    <Link href={href ?? "#"} style={colorVars} className={wrapperClass}>
+      {body}
+    </Link>
+  );
+}
+
+function StudentDashboardContent({
+  courseName,
+  semesterNumber,
+  subjects,
+}: StudentDashboardShellProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [courseFilter, setCourseFilter] = useState<CourseFilter>("all");
+
+  const rawTab = searchParams.get("tab");
+  const activeTab: WorkspaceNavTab =
+    rawTab === "notes" ||
+    rawTab === "videos" ||
+    rawTab === "pyqs" ||
+    rawTab === "ppts" ||
+    rawTab === "short-notes" ||
+    rawTab === "tests" ||
+    rawTab === "explore"
+      ? rawTab
+      : "courses";
+
+  const selectedSubjectParam = searchParams.get("subject");
+  const selectedResourceSubject = useMemo(
+    () =>
+      selectedSubjectParam
+        ? (subjects.find((s) => s.id === selectedSubjectParam) ?? null)
+        : null,
+    [selectedSubjectParam, subjects]
+  );
+
+  const paddedSem = String(semesterNumber).padStart(2, "0");
+  const overallProgress = useOverallProgress(
+    useMemo(
+      () => subjects.map((s) => ({ id: s.id, noteUnitsCount: s.noteUnitsCount })),
+      [subjects]
+    )
+  );
+
+  const filteredSubjects = useMemo(() => {
+    if (courseFilter === "all") return subjects;
+    return subjects.filter((subject) => {
+      const p = getSubjectProgress(subject.id);
+      const isDone =
+        subject.noteUnitsCount > 0 &&
+        p.completedUnits.length >= subject.noteUnitsCount;
+      return courseFilter === "completed" ? isDone : !isDone;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subjects, courseFilter, overallProgress.completedUnits]);
+
+  if (activeTab === "courses") {
+    return (
+      <div className="flex-1 flex flex-col">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+            My Courses
+          </h2>
+          <span className="font-mono text-[11px] font-medium text-[#64748B] tabular-nums">
+            {courseName} · SEM-{paddedSem}
+          </span>
+        </div>
+
+        {/* Filter Subbar */}
+        <div className="mt-3 mb-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-5">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "active", label: "Active" },
+                { id: "completed", label: "Completed" },
+              ] as const
+            ).map((tab) => {
+              const isSelected = courseFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setCourseFilter(tab.id)}
+                  className={`relative pb-2 text-[13.5px] transition-colors cursor-pointer ${
+                    isSelected
+                      ? "font-bold text-[#171B2A]"
+                      : "font-medium text-[#64748B] hover:text-[#171B2A]"
+                  }`}
+                >
+                  {tab.label}
+                  {isSelected && (
+                    <motion.span
+                      layoutId="dash-filter-dot"
+                      transition={SPRING_SNAPPY}
+                      className="absolute left-1/2 -translate-x-1/2 bottom-0 h-[5px] w-[5px] rounded-full bg-[#F59E0B]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {courseFilter !== "all" ? (
+            <button
+              type="button"
+              onClick={() => setCourseFilter("all")}
+              className="text-[12.5px] font-semibold text-amber-700 hover:underline cursor-pointer"
+            >
+              See all
+            </button>
+          ) : (
+            <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+              {subjects.length}{" "}
+              {subjects.length === 1 ? "subject" : "subjects"}
+            </span>
+          )}
+        </div>
+
+        {filteredSubjects.length > 0 ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+            {filteredSubjects.map((subject, idx) => (
+              <BentoSubjectCard
+                key={subject.id}
+                subject={subject}
+                index={idx}
+                href={`/app/subjects/${subject.id}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-[22px] border border-dashed border-[#E2E8F0] bg-white/80 py-12 px-6 text-center">
+            <p className="text-sm font-semibold text-[#171B2A]">
+              No {courseFilter} courses yet
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              {courseFilter === "completed"
+                ? "Complete all units of a subject to see it listed here."
+                : "All your semester subjects are completed!"}
+            </p>
+            <button
+              type="button"
+              onClick={() => setCourseFilter("all")}
+              className="mt-3 text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
+            >
+              Show all courses
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (activeTab === "notes") {
+    return (
+      <div className="flex-1 flex flex-col">
+        <div className="flex items-baseline justify-between gap-3 mb-4">
+          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+            Semester Notes
+          </h2>
+          <span className="font-mono text-[11px] font-medium text-[#64748B]">
+            {overallProgress.totalUnits} Total Units
+          </span>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+          {subjects.map((subject, idx) => (
+            <BentoSubjectCard
+              key={subject.id}
+              subject={subject}
+              index={idx}
+              href={`/app/subjects/${subject.id}/notes`}
+              ctaHint="Notes"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTab === "videos") {
+    return (
+      <div className="flex-1 flex flex-col">
+        <div className="flex items-baseline justify-between gap-3 mb-4">
+          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+            Video Lectures
+          </h2>
+          <span className="font-mono text-[11px] font-medium text-[#64748B]">
+            Professor-Led
+          </span>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+          {subjects.map((subject, idx) => (
+            <BentoSubjectCard
+              key={subject.id}
+              subject={subject}
+              index={idx}
+              href={`/app/subjects/${subject.id}/videos`}
+              ctaHint="Lectures"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (
+    activeTab === "pyqs" ||
+    activeTab === "ppts" ||
+    activeTab === "short-notes"
+  ) {
+    const meta = RESOURCE_META[activeTab];
+    const MetaIcon = meta.icon;
+
+    if (selectedResourceSubject) {
+      return (
+        <div className="flex-1 flex flex-col">
+          <button
+            type="button"
+            onClick={() => router.push(`/app/dashboard?tab=${activeTab}`)}
+            className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] hover:text-[#171B2A] transition-colors cursor-pointer mb-5"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to {meta.heading}</span>
+          </button>
+
+          <div className="flex-1 flex items-center justify-center py-6">
+            <div className="w-full max-w-lg rounded-[24px] bg-white border border-[#E2E8F0] p-6 sm:p-8 shadow-[0_8px_28px_-10px_rgba(15,23,42,0.06)] text-center">
+              <div
+                className={`mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] ${meta.iconBoxCls}`}
+              >
+                <MetaIcon className="h-5 w-5" />
+              </div>
+
+              <p className="mt-4 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                {selectedResourceSubject.code} · Sem {semesterNumber}
+              </p>
+              <h2 className="mt-1 text-lg sm:text-xl font-extrabold tracking-[-0.02em] text-[#171B2A]">
+                {meta.emptyTitle}
+              </h2>
+              <p className="mt-2 text-[13.5px] leading-relaxed text-[#64748B]">
+                {meta.emptyBody(selectedResourceSubject.name)}
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                <Link
+                  href={`/app/subjects/${selectedResourceSubject.id}/notes`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#171B2A] hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-[#FEF08A] transition-colors"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>Open Chapter Notes</span>
+                </Link>
+                <Link
+                  href={`/app/subjects/${selectedResourceSubject.id}/videos`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#171B2A] transition-colors"
+                >
+                  <PlayCircle className="h-3.5 w-3.5 text-[#5B4DFF]" />
+                  <span>Video Lectures</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex-1 flex flex-col">
+        <div className="flex items-baseline justify-between gap-3 mb-4">
+          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+            {meta.heading}
+          </h2>
+          <span className="font-mono text-[11px] font-medium text-[#64748B]">
+            {meta.subtitle}
+          </span>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+          {subjects.map((subject, idx) => (
+            <BentoSubjectCard
+              key={subject.id}
+              subject={subject}
+              index={idx}
+              onSelect={() =>
+                router.push(
+                  `/app/dashboard?tab=${activeTab}&subject=${subject.id}`
+                )
+              }
+              ctaHint={meta.ctaHint}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTab === "tests") {
+    return (
+      <div className="flex-1 min-h-[320px] flex flex-col items-center justify-center text-center gap-4">
+        <p className="text-lg font-bold tracking-[-0.02em] text-[#64748B]">
+          Coming Soon
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs font-medium text-[#171B2A]">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#E2E8F0] px-3.5 py-1.5 shadow-2xs">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#5B4DFF]" />
+            <span>Proctored Mode</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#E2E8F0] px-3.5 py-1.5 shadow-2xs">
+            <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Professor Checked</span>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 min-h-[320px] flex items-center justify-center">
+      <p className="text-lg font-bold tracking-[-0.02em] text-[#64748B]">
+        Coming Soon
+      </p>
+    </div>
+  );
+}
+
+export function StudentDashboardShell(props: StudentDashboardShellProps) {
+  return (
+    <Suspense fallback={null}>
+      <StudentDashboardContent {...props} />
+    </Suspense>
+  );
+}

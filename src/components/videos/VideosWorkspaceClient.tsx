@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronRight } from "lucide-react";
 import type { NoteUnit, Topic } from "@/components/notes/UnitSection";
+import { FadeHeaderShell } from "@/components/ui/FadeHeaderShell";
 import { SecureVideoPlayer } from "./SecureVideoPlayer";
 
 type VideosWorkspaceClientProps = {
@@ -106,63 +107,65 @@ export function VideosWorkspaceClient({
 
   return (
     <div className="min-h-screen w-full flex flex-col bg-white text-slate-900 antialiased">
-      {/* A. Minimal Top Navigation Bar */}
-      <header className="sticky top-0 h-13 shrink-0 bg-white/95 backdrop-blur-sm border-b border-slate-200/75 px-4 sm:px-6 flex items-center justify-between gap-3 z-30">
-        {/* Left: ← Playlist + Hairline Divider + Quiet Breadcrumb */}
-        <div className="flex items-center gap-3 min-w-0">
-          <Link
-            href={playlistHref}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors shrink-0"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Playlist</span>
-          </Link>
-
-          <span
-            aria-hidden="true"
-            className="h-4 w-px bg-slate-200 shrink-0"
-          />
-
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-1.5 text-xs min-w-0"
-          >
-            <Link
-              href={`/app/subjects/${subjectId}/videos`}
-              className="text-slate-500 hover:text-slate-900 truncate max-w-[120px] sm:max-w-[180px] transition-colors"
-            >
-              {subjectName}
-            </Link>
-            <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+      {/* A. Minimal Top Navigation Bar (Tablet & Desktop only — fade edge, no solid border) */}
+      <FadeHeaderShell surface="white" className="hidden md:block z-30">
+        <div className="h-14 px-6 flex items-center justify-between gap-3">
+          {/* Left: ← Playlist + Hairline Divider + Quiet Breadcrumb */}
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href={playlistHref}
-              className="text-slate-500 hover:text-slate-900 shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors shrink-0"
             >
-              Unit {paddedUnitNumber}
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Playlist</span>
             </Link>
-            <ChevronRight className="hidden sm:block h-3.5 w-3.5 text-slate-300 shrink-0" />
-            <span className="hidden sm:inline font-medium text-slate-800 truncate max-w-[260px]">
-              {topic.topic_number} · {topic.video_title || topic.title}
-            </span>
-          </nav>
-        </div>
 
-        {/* Right: Clean Read Notes Shortcut */}
-        <div className="flex items-center shrink-0">
-          <Link
-            href={notesHref}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/85 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:text-slate-950 transition-colors"
-          >
-            <BookOpen className="h-3.5 w-3.5 text-slate-500" />
-            <span className="hidden sm:inline">Read Notes</span>
-          </Link>
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-px bg-slate-200 shrink-0"
+            />
+
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-1.5 text-xs min-w-0"
+            >
+              <Link
+                href={`/app/subjects/${subjectId}/videos`}
+                className="text-slate-500 hover:text-slate-900 truncate max-w-[180px] transition-colors"
+              >
+                {subjectName}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+              <Link
+                href={playlistHref}
+                className="text-slate-500 hover:text-slate-900 shrink-0 transition-colors"
+              >
+                Unit {paddedUnitNumber}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+              <span className="font-medium text-slate-800 truncate max-w-[260px]">
+                {topic.topic_number} · {topic.video_title || topic.title}
+              </span>
+            </nav>
+          </div>
+
+          {/* Right: Clean Read Notes Shortcut */}
+          <div className="flex items-center shrink-0">
+            <Link
+              href={notesHref}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 transition-colors"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-slate-500" />
+              <span>Read Notes</span>
+            </Link>
+          </div>
         </div>
-      </header>
+      </FadeHeaderShell>
 
       {/* B. Balanced Editorial Watch Layout */}
-      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main className="flex-1 w-full px-0 sm:px-6 lg:px-8 pt-0 pb-6 sm:py-8">
         <div
-          className={`w-full mx-auto grid grid-cols-1 gap-6 lg:gap-8 items-start ${
+          className={`w-full mx-auto grid grid-cols-1 gap-5 sm:gap-6 lg:gap-8 items-start ${
             isTheaterMode ? "max-w-[1440px]" : "max-w-[1480px] lg:grid-cols-12"
           }`}
         >
@@ -190,7 +193,7 @@ export function VideosWorkspaceClient({
           {/* RIGHT: Clean, Flush-Aligned Topic Details Rail */}
           <aside
             aria-label="About this video lecture"
-            className={`w-full min-w-0 ${
+            className={`w-full min-w-0 px-4 sm:px-0 ${
               isTheaterMode
                 ? "pt-6 border-t border-slate-200/75 grid grid-cols-1 md:grid-cols-2 gap-8"
                 : "lg:col-span-4 xl:col-span-3 flex flex-col"
@@ -198,20 +201,32 @@ export function VideosWorkspaceClient({
           >
             {/* 1. Topic Overview */}
             <div>
-              <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] font-medium text-slate-500">
-                <span className="font-mono text-slate-800 font-semibold">
-                  {topic.topic_number}
-                </span>
-                <span className="text-slate-300">·</span>
-                <span>Unit {paddedUnitNumber}</span>
-                {topic.is_important && (
-                  <>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-amber-700 font-medium">
-                      High Weightage
-                    </span>
-                  </>
-                )}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] font-medium text-slate-500 min-w-0">
+                  <span className="font-mono text-slate-800 font-semibold">
+                    {topic.topic_number}
+                  </span>
+                  <span className="text-slate-300">·</span>
+                  <span>Unit {paddedUnitNumber}</span>
+                  {topic.is_important && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-amber-700 font-medium">
+                        High Weightage
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {/* Mobile Chapter Notes Shortcut (moved from hidden mobile header) */}
+                <Link
+                  href={notesHref}
+                  aria-label="Open chapter notes"
+                  className="md:hidden inline-flex items-center gap-1.5 rounded-lg border border-slate-200/85 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 active:bg-slate-50 transition-colors shrink-0"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Notes</span>
+                </Link>
               </div>
 
               <h1 className="mt-2 text-[17px] font-semibold text-slate-950 tracking-tight leading-snug">
