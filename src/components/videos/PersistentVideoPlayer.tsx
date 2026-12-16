@@ -13,6 +13,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "motion/react";
 import Hls from "hls.js";
 import {
   AlertCircle,
@@ -880,6 +881,9 @@ export function PersistentVideoPlayer() {
 
   const toggleFullscreen = useCallback(async () => {
     const container = frameRef.current;
+    const videoEl = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
     if (!container) return;
     setSpeedMenuOpen(false);
     try {
@@ -887,6 +891,8 @@ export function PersistentVideoPlayer() {
         await document.exitFullscreen();
       } else if (container.requestFullscreen) {
         await container.requestFullscreen();
+      } else if (videoEl?.webkitEnterFullscreen) {
+        videoEl.webkitEnterFullscreen();
       }
     } catch {
       // Ignore fullscreen rejection
@@ -922,6 +928,7 @@ export function PersistentVideoPlayer() {
       window.clearTimeout(hideControlsTimerRef.current);
       hideControlsTimerRef.current = null;
     }
+    mobileSettingsOpenRef.current = true;
     setControlsVisible(true);
     setMobileSettingsView("main");
     setMobileSettingsOpen(true);
@@ -1972,59 +1979,78 @@ export function PersistentVideoPlayer() {
             /* MOBILE (< 768px) 3-ZONE YOUTUBE MOBILE HUD + SETTINGS SHEET    */
             /* ============================================================== */
             <>
-              {/* Zone 1: Top Overlay Bar (z-30) */}
+              {/* Unified Non-Blocking Dim + Edge Scrims (pointer-events-none so they NEVER steal touches) */}
               <div
-                data-player-controls="true"
-                onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/30 to-transparent pt-2.5 pb-6 flex items-center justify-between gap-2 transition-opacity duration-200 ${
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 z-20 transition-opacity duration-200 ${
+                  showChrome ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                <div className="absolute inset-0 bg-black/30" />
+                <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+              </div>
+
+              {/* Zone 1: Top Overlay Bar (z-30 — container is pointer-events-none; only buttons accept taps) */}
+              <div
+                className={`pointer-events-none absolute inset-x-0 top-0 z-30 pt-2 flex items-center justify-between gap-2 transition-opacity duration-200 ${
                   isFullscreen
                     ? "pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
                     : "px-3"
-                } ${
-                  showChrome
-                    ? "opacity-100 pointer-events-auto"
-                    : "opacity-0 pointer-events-none"
-                }`}
+                } ${showChrome ? "opacity-100" : "opacity-0"}`}
               >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <PlayCircle className="h-3.5 w-3.5 text-[#FACC15] shrink-0" />
-                  <span className="text-xs font-medium text-white truncate flex-1 drop-shadow-xs">
+                  <PlayCircle className="h-3.5 w-3.5 text-[#FACC15] shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+                  <span className="text-xs font-medium text-white truncate flex-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                     {lecture.topicNumber} · {lecture.title}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {lecture.nextLecture && (
                     <Link
                       href={lecture.nextLecture.href}
+                      data-player-controls="true"
                       title={`Next lecture: ${lecture.nextLecture.title}`}
                       aria-label={`Next lecture: ${lecture.nextLecture.title}`}
                       onClick={(e) => e.stopPropagation()}
-                      className={
+                      className={`touch-manipulation text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-all ${
                         isLandscapeFullscreen
-                          ? "h-9 px-3 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-[#FACC15] active:text-slate-950 inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors"
-                          : "h-9 w-9 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-[#FACC15] active:text-slate-950 flex items-center justify-center transition-colors"
-                      }
+                          ? "h-9 px-2 inline-flex items-center gap-1.5 text-[11px] font-semibold"
+                          : "h-9 w-9 flex items-center justify-center"
+                      } ${
+                        showChrome
+                          ? "pointer-events-auto"
+                          : "pointer-events-none"
+                      }`}
                     >
-                      <SkipForward className="h-4 w-4 shrink-0" />
+                      <SkipForward className="h-[19px] w-[19px] shrink-0" />
                       {isLandscapeFullscreen && <span>Next</span>}
                     </Link>
                   )}
 
                   <button
                     type="button"
-                    onClick={openMobileSettings}
+                    data-player-controls="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMobileSettings();
+                    }}
                     aria-label="Video settings"
-                    className="h-9 w-9 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.14] text-white active:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
+                    className={`touch-manipulation h-9 w-9 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
+                      showChrome
+                        ? "pointer-events-auto"
+                        : "pointer-events-none"
+                    }`}
                   >
-                    <Settings className="h-4 w-4" />
+                    <Settings className="h-[19px] w-[19px]" />
                   </button>
                 </div>
               </div>
 
-              {/* Zone 2: Center Transport Controls (z-30) */}
+              {/* Zone 2: Center Transport Controls (z-30 — bare clean icons, vertically balanced above scrubber) */}
               <div
-                className={`absolute inset-0 z-30 flex items-center justify-center gap-10 pointer-events-none transition-opacity duration-200 ${
+                className={`pointer-events-none absolute inset-x-0 top-10 bottom-14 z-30 flex items-center justify-center gap-11 transition-opacity duration-200 ${
                   showChrome ? "opacity-100" : "opacity-0"
                 }`}
               >
@@ -2036,11 +2062,11 @@ export function PersistentVideoPlayer() {
                     skipBy(-SKIP_SECONDS);
                   }}
                   aria-label={`Rewind ${SKIP_SECONDS} seconds`}
-                  className={`h-11 w-11 shrink-0 rounded-full bg-black/45 backdrop-blur-md border border-white/[0.14] text-white active:scale-95 active:border-[#FACC15]/70 flex items-center justify-center transition-transform cursor-pointer ${
+                  className={`touch-manipulation h-11 w-11 shrink-0 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
                     showChrome ? "pointer-events-auto" : "pointer-events-none"
                   }`}
                 >
-                  <SkipBack5Icon className="h-6 w-6" />
+                  <SkipBack5Icon className="h-7 w-7" />
                 </button>
 
                 <button
@@ -2051,16 +2077,16 @@ export function PersistentVideoPlayer() {
                     togglePlayPause();
                   }}
                   aria-label={isPlaying ? "Pause lecture" : "Play lecture"}
-                  className={`h-14 w-14 shrink-0 rounded-full bg-black/50 backdrop-blur-md border border-white/25 ring-1 ring-[#FACC15]/35 active:ring-[#FACC15] focus-visible:ring-2 focus-visible:ring-[#FACC15] text-white active:scale-95 shadow-[0_6px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-all cursor-pointer ${
+                  className={`touch-manipulation h-14 w-14 shrink-0 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] transition-all cursor-pointer ${
                     isBuffering && isPlaying ? "opacity-0" : "opacity-100"
                   } ${
                     showChrome ? "pointer-events-auto" : "pointer-events-none"
                   }`}
                 >
                   {isPlaying ? (
-                    <Pause className="h-6 w-6 fill-current" />
+                    <Pause className="h-9 w-9 fill-current" />
                   ) : (
-                    <Play className="h-6 w-6 fill-current translate-x-[1.5px]" />
+                    <Play className="h-9 w-9 fill-current translate-x-[2px]" />
                   )}
                 </button>
 
@@ -2072,46 +2098,48 @@ export function PersistentVideoPlayer() {
                     skipBy(SKIP_SECONDS);
                   }}
                   aria-label={`Forward ${SKIP_SECONDS} seconds`}
-                  className={`h-11 w-11 shrink-0 rounded-full bg-black/45 backdrop-blur-md border border-white/[0.14] text-white active:scale-95 active:border-[#FACC15]/70 flex items-center justify-center transition-transform cursor-pointer ${
+                  className={`touch-manipulation h-11 w-11 shrink-0 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
                     showChrome ? "pointer-events-auto" : "pointer-events-none"
                   }`}
                 >
-                  <SkipForward5Icon className="h-6 w-6" />
+                  <SkipForward5Icon className="h-7 w-7" />
                 </button>
               </div>
 
-              {/* Zone 3: Bottom Bar & Edge Scrubber (z-30) */}
+              {/* Zone 3: Bottom Bar & Edge Scrubber (z-30 — container is pointer-events-none; only controls accept taps) */}
               <div
-                data-player-controls="true"
-                onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-8 pb-2.5 flex flex-col gap-1 transition-opacity duration-200 ${
+                className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 pb-2 flex flex-col gap-0.5 transition-opacity duration-200 ${
                   isFullscreen
                     ? "pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
                     : "px-3"
-                } ${
-                  showChrome
-                    ? "opacity-100 pointer-events-auto"
-                    : "opacity-0 pointer-events-none"
-                }`}
+                } ${showChrome ? "opacity-100" : "opacity-0"}`}
               >
                 {/* Top Row: Combined Tabular Timestamp + Utility Icons */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-medium tabular-nums select-none">
+                  <div className="text-[11px] font-medium tabular-nums select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                     <span className="text-white font-semibold">
                       {formatVideoTime(mobileDisplayTime)}
                     </span>
-                    <span className="text-white/[0.68]">
+                    <span className="text-white/[0.72]">
                       {" "}
                       / {formatVideoTime(duration)}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5">
                     <button
                       type="button"
-                      onClick={toggleMute}
+                      data-player-controls="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleMute();
+                      }}
                       aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
-                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                      className={`touch-manipulation h-9 w-9 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
+                        showChrome
+                          ? "pointer-events-auto"
+                          : "pointer-events-none"
+                      }`}
                     >
                       {effectiveVolume === 0 ? (
                         <VolumeX className="h-[18px] w-[18px]" />
@@ -2124,20 +2152,36 @@ export function PersistentVideoPlayer() {
 
                     <button
                       type="button"
-                      onClick={() => void handleEnterPip()}
+                      data-player-controls="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleEnterPip();
+                      }}
                       aria-label="Picture-in-Picture mode"
-                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                      className={`touch-manipulation h-9 w-9 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
+                        showChrome
+                          ? "pointer-events-auto"
+                          : "pointer-events-none"
+                      }`}
                     >
                       <PictureInPicture2 className="h-[18px] w-[18px]" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => void toggleFullscreen()}
+                      data-player-controls="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleFullscreen();
+                      }}
                       aria-label={
                         isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
                       }
-                      className="h-9 w-9 rounded-full flex items-center justify-center text-white active:bg-white/15 transition-colors cursor-pointer"
+                      className={`touch-manipulation h-9 w-9 flex items-center justify-center text-white active:text-[#FACC15] active:scale-90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-all cursor-pointer ${
+                        showChrome
+                          ? "pointer-events-auto"
+                          : "pointer-events-none"
+                      }`}
                     >
                       {isFullscreen ? (
                         <Minimize2 className="h-[18px] w-[18px]" />
@@ -2151,6 +2195,7 @@ export function PersistentVideoPlayer() {
                 {/* Bottom Row: Full-Width Edge Scrubber with 24px Touch Area & Floating Preview Pill */}
                 <div
                   ref={mobileScrubTrackRef}
+                  data-player-controls="true"
                   role="slider"
                   tabIndex={0}
                   aria-label="Seek video timeline"
@@ -2161,7 +2206,9 @@ export function PersistentVideoPlayer() {
                   onPointerMove={handleMobileScrubMove}
                   onPointerUp={handleMobileScrubUp}
                   onPointerCancel={handleMobileScrubUp}
-                  className="relative w-full py-2.5 flex items-center cursor-pointer touch-none"
+                  className={`relative w-full py-2.5 flex items-center cursor-pointer touch-none ${
+                    showChrome ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
                 >
                   {isScrubbing &&
                     mobileScrubTime !== null &&
@@ -2219,157 +2266,214 @@ export function PersistentVideoPlayer() {
                 </div>
               </div>
 
-              {/* Mobile Settings Bottom Sheet (z-50) */}
-              {mobileSettingsOpen && (
-                <div
-                  data-player-controls="true"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeMobileSettings();
-                  }}
-                  className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-                >
-                  <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Video player settings"
-                    onClick={(e) => e.stopPropagation()}
-                    className={`qoncepto-sheet-enter w-full bg-[#0F1219]/92 backdrop-blur-xl text-white shadow-[0_-12px_40px_rgba(0,0,0,0.65)] ${
-                      isLandscapeFullscreen
-                        ? "max-w-sm mx-auto mb-3 rounded-2xl border border-white/15 pb-2"
-                        : "rounded-t-2xl border-t border-white/15 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-                    }`}
+              {/* Mobile Settings Liquid Glass Bottom Sheet (z-50 — Swipe In / Swipe Out) */}
+              <AnimatePresence>
+                {mobileSettingsOpen && (
+                  <motion.div
+                    key="mobile-settings-backdrop"
+                    data-player-controls="true"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.2, ease: "easeOut" }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeMobileSettings();
+                    }}
+                    className="fixed inset-0 z-50 bg-slate-950/25 backdrop-blur-[3px] flex items-end justify-center px-2.5"
                   >
-                    {/* Top Drag Pill Indicator */}
-                    <div className="w-10 h-1 rounded-full bg-white/30 mx-auto my-2.5" />
+                    <motion.div
+                      key="mobile-settings-sheet"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Video player settings"
+                      initial={{ y: "100%", opacity: 0.35, scale: 0.96 }}
+                      animate={{ y: 0, opacity: 1, scale: 1 }}
+                      exit={{ y: "108%", opacity: 0.2, scale: 0.96 }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 360,
+                        damping: 32,
+                        mass: 0.85,
+                      }}
+                      drag="y"
+                      dragConstraints={{ top: 0 }}
+                      dragElastic={{ top: 0.05, bottom: 0.45 }}
+                      onDragEnd={(_event, info) => {
+                        if (info.offset.y > 65 || info.velocity.y > 380) {
+                          closeMobileSettings();
+                        }
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`qoncepto-liquid-glass relative w-full overflow-hidden rounded-[28px] text-[#171B2A] ${
+                        isLandscapeFullscreen
+                          ? "max-w-sm mx-auto mb-3 pb-2"
+                          : "max-w-md mb-[max(0.75rem,env(safe-area-inset-bottom))] pb-2"
+                      }`}
+                    >
+                      {/* Subtle Specular Glass Rim Sheen */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+                      />
 
-                    {mobileSettingsView === "main" ? (
-                      <div className="px-2 pb-1">
-                        <button
-                          type="button"
-                          onClick={() => setMobileSettingsView("quality")}
-                          className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between gap-3 active:bg-white/10 transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-3 text-sm font-medium text-white">
-                            <SlidersHorizontal className="h-4 w-4 text-white/75 shrink-0" />
-                            <span>Quality</span>
-                          </span>
-                          <span className="flex items-center gap-1 text-xs text-white/70">
-                            <span>{currentQualityLabel}</span>
-                            <ChevronRight className="h-4 w-4 text-white/50" />
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setMobileSettingsView("speed")}
-                          className="w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between gap-3 active:bg-white/10 transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-3 text-sm font-medium text-white">
-                            <Gauge className="h-4 w-4 text-white/75 shrink-0" />
-                            <span>Playback Speed</span>
-                          </span>
-                          <span className="flex items-center gap-1 text-xs text-white/70">
-                            <span>{currentSpeedLabel}</span>
-                            <ChevronRight className="h-4 w-4 text-white/50" />
-                          </span>
-                        </button>
+                      {/* Drag Handle Pill */}
+                      <div className="pt-2.5 pb-1.5 flex justify-center">
+                        <div className="w-10 h-1 rounded-full bg-slate-900/20" />
                       </div>
-                    ) : mobileSettingsView === "quality" ? (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setMobileSettingsView("main")}
-                          className="w-full min-h-[44px] px-3.5 border-b border-white/10 flex items-center gap-2 text-xs font-semibold text-white active:bg-white/10 transition-colors cursor-pointer"
-                        >
-                          <ChevronLeft className="h-4 w-4 text-white/80" />
-                          <span>Quality</span>
-                        </button>
-                        <div className="max-h-[48vh] overflow-y-auto px-2 py-1">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectQuality(-1)}
-                            className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
-                              selectedQuality === -1
-                                ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
-                                : "text-white/90 active:bg-white/10"
-                            }`}
+
+                      <AnimatePresence mode="wait" initial={false}>
+                        {mobileSettingsView === "main" ? (
+                          <motion.div
+                            key="view-main"
+                            initial={{ x: -20, opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            exit={{ x: -20, opacity: 0 }}
+                            transition={{ duration: 0.16, ease: "easeOut" }}
+                            className="px-2 pb-1 space-y-0.5"
                           >
-                            <span>
-                              Auto
-                              {activeAutoHeight && selectedQuality === -1
-                                ? ` (${activeAutoHeight}p)`
-                                : ""}
-                            </span>
-                            {selectedQuality === -1 && (
-                              <Check className="h-4 w-4 text-[#FACC15]" />
-                            )}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => setMobileSettingsView("quality")}
+                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 transition-colors cursor-pointer touch-manipulation"
+                            >
+                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A]">
+                                <SlidersHorizontal className="h-4 w-4 text-slate-600 shrink-0" />
+                                <span>Quality</span>
+                              </span>
+                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                                <span>{currentQualityLabel}</span>
+                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                              </span>
+                            </button>
 
-                          {qualityLevels.map((lvl) => {
-                            const isSelected = selectedQuality === lvl.index;
-                            return (
+                            <button
+                              type="button"
+                              onClick={() => setMobileSettingsView("speed")}
+                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 transition-colors cursor-pointer touch-manipulation"
+                            >
+                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A]">
+                                <Gauge className="h-4 w-4 text-slate-600 shrink-0" />
+                                <span>Playback Speed</span>
+                              </span>
+                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                                <span>{currentSpeedLabel}</span>
+                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                              </span>
+                            </button>
+                          </motion.div>
+                        ) : mobileSettingsView === "quality" ? (
+                          <motion.div
+                            key="view-quality"
+                            initial={{ x: 24, opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            exit={{ x: 24, opacity: 0 }}
+                            transition={{ duration: 0.16, ease: "easeOut" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setMobileSettingsView("main")}
+                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] flex items-center gap-2 text-xs font-bold text-[#171B2A] active:bg-white/50 transition-colors cursor-pointer touch-manipulation"
+                            >
+                              <ChevronLeft className="h-4 w-4 text-slate-600" />
+                              <span>Quality</span>
+                            </button>
+                            <div className="max-h-[46vh] overflow-y-auto px-2 py-1.5 space-y-0.5">
                               <button
-                                key={lvl.index}
                                 type="button"
-                                onClick={() => handleSelectQuality(lvl.index)}
-                                className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
-                                    : "text-white/90 active:bg-white/10"
-                                }`}
-                              >
-                                <span>{lvl.height}p</span>
-                                {isSelected && (
-                                  <Check className="h-4 w-4 text-[#FACC15]" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setMobileSettingsView("main")}
-                          className="w-full min-h-[44px] px-3.5 border-b border-white/10 flex items-center gap-2 text-xs font-semibold text-white active:bg-white/10 transition-colors cursor-pointer"
-                        >
-                          <ChevronLeft className="h-4 w-4 text-white/80" />
-                          <span>Playback Speed</span>
-                        </button>
-                        <div className="max-h-[48vh] overflow-y-auto px-2 py-1">
-                          {PLAYBACK_SPEEDS.map((rate) => {
-                            const isSelected = playbackRate === rate;
-                            return (
-                              <button
-                                key={rate}
-                                type="button"
-                                onClick={() => {
-                                  setPlaybackRate(rate);
-                                  closeMobileSettings();
-                                }}
-                                className={`w-full min-h-[48px] px-3 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? "bg-[#FACC15]/15 text-[#FACC15] font-semibold"
-                                    : "text-white/90 active:bg-white/10"
+                                onClick={() => handleSelectQuality(-1)}
+                                className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
+                                  selectedQuality === -1
+                                    ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                    : "border border-transparent text-slate-700 active:bg-white/55"
                                 }`}
                               >
                                 <span>
-                                  {rate === 1 ? "1x (Normal)" : `${rate}x`}
+                                  Auto
+                                  {activeAutoHeight && selectedQuality === -1
+                                    ? ` (${activeAutoHeight}p)`
+                                    : ""}
                                 </span>
-                                {isSelected && (
-                                  <Check className="h-4 w-4 text-[#FACC15]" />
+                                {selectedQuality === -1 && (
+                                  <Check className="h-4 w-4 text-amber-600" />
                                 )}
                               </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+
+                              {qualityLevels.map((lvl) => {
+                                const isSelected =
+                                  selectedQuality === lvl.index;
+                                return (
+                                  <button
+                                    key={lvl.index}
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectQuality(lvl.index)
+                                    }
+                                    className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
+                                      isSelected
+                                        ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent text-slate-700 active:bg-white/55"
+                                    }`}
+                                  >
+                                    <span>{lvl.height}p</span>
+                                    {isSelected && (
+                                      <Check className="h-4 w-4 text-amber-600" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="view-speed"
+                            initial={{ x: 24, opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            exit={{ x: 24, opacity: 0 }}
+                            transition={{ duration: 0.16, ease: "easeOut" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setMobileSettingsView("main")}
+                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] flex items-center gap-2 text-xs font-bold text-[#171B2A] active:bg-white/50 transition-colors cursor-pointer touch-manipulation"
+                            >
+                              <ChevronLeft className="h-4 w-4 text-slate-600" />
+                              <span>Playback Speed</span>
+                            </button>
+                            <div className="max-h-[46vh] overflow-y-auto px-2 py-1.5 space-y-0.5">
+                              {PLAYBACK_SPEEDS.map((rate) => {
+                                const isSelected = playbackRate === rate;
+                                return (
+                                  <button
+                                    key={rate}
+                                    type="button"
+                                    onClick={() => {
+                                      setPlaybackRate(rate);
+                                      closeMobileSettings();
+                                    }}
+                                    className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
+                                      isSelected
+                                        ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent text-slate-700 active:bg-white/55"
+                                    }`}
+                                  >
+                                    <span>
+                                      {rate === 1 ? "1x (Normal)" : `${rate}x`}
+                                    </span>
+                                    {isSelected && (
+                                      <Check className="h-4 w-4 text-amber-600" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </>
           ) : (
             /* ============================================================== */
@@ -2645,7 +2749,7 @@ export function PersistentVideoPlayer() {
                         aria-label="Playback speed"
                         aria-expanded={speedMenuOpen}
                         title="Playback speed"
-                        className={`h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                        className={`h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold tabular-nums transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]/70 ${
                           playbackRate !== 1 || speedMenuOpen
                             ? "bg-[#FACC15]/20 text-[#FEF08A] border border-[#FACC15]/45"
                             : "text-white/90 hover:text-[#FACC15] hover:bg-white/10 border border-transparent"
@@ -2655,45 +2759,63 @@ export function PersistentVideoPlayer() {
                         <span>{playbackRate}x</span>
                       </button>
 
-                      {speedMenuOpen && (
-                        <div
-                          role="menu"
-                          aria-label="Select playback speed"
-                          className="absolute right-0 bottom-11 w-32 rounded-xl bg-[#0F1219]/95 border border-white/15 p-1.5 shadow-2xl backdrop-blur-xl z-40"
-                        >
-                          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white/45 border-b border-white/10 mb-1">
-                            Speed
-                          </div>
-                          {PLAYBACK_SPEEDS.map((rate) => {
-                            const isSelected = playbackRate === rate;
-                            return (
-                              <button
-                                key={rate}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={isSelected}
-                                onClick={() => {
-                                  setPlaybackRate(rate);
-                                  setSpeedMenuOpen(false);
-                                  revealControls();
-                                }}
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? "bg-[#FACC15]/20 text-[#FEF08A]"
-                                    : "text-white/80 hover:bg-white/10 hover:text-white"
-                                }`}
-                              >
-                                <span>
-                                  {rate === 1 ? "Normal (1x)" : `${rate}x`}
-                                </span>
-                                {isSelected && (
-                                  <span className="h-1.5 w-1.5 rounded-full bg-[#FACC15]" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
+                      <AnimatePresence>
+                        {speedMenuOpen && (
+                          <motion.div
+                            key="desktop-speed-menu"
+                            role="menu"
+                            aria-label="Select playback speed"
+                            initial={{ y: 18, opacity: 0, scale: 0.94 }}
+                            animate={{ y: 0, opacity: 1, scale: 1 }}
+                            exit={{ y: 14, opacity: 0, scale: 0.94 }}
+                            transition={{
+                              type: "spring",
+                              stiffness: 420,
+                              damping: 30,
+                              mass: 0.75,
+                            }}
+                            className="qoncepto-liquid-glass absolute right-0 bottom-11 w-36 overflow-hidden rounded-[20px] p-1.5 text-[#171B2A] z-40 origin-bottom-right"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+                            />
+                            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-900/[0.08] mb-1">
+                              Speed
+                            </div>
+                            <div className="space-y-0.5">
+                              {PLAYBACK_SPEEDS.map((rate) => {
+                                const isSelected = playbackRate === rate;
+                                return (
+                                  <button
+                                    key={rate}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={isSelected}
+                                    onClick={() => {
+                                      setPlaybackRate(rate);
+                                      setSpeedMenuOpen(false);
+                                      revealControls();
+                                    }}
+                                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer ${
+                                      isSelected
+                                        ? "bg-white/85 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent font-medium text-slate-700 hover:bg-white/60 hover:text-[#171B2A]"
+                                    }`}
+                                  >
+                                    <span>
+                                      {rate === 1 ? "Normal (1x)" : `${rate}x`}
+                                    </span>
+                                    {isSelected && (
+                                      <Check className="h-3.5 w-3.5 text-amber-600" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
 
                     <button

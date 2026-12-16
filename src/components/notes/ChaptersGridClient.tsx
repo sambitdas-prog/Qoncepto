@@ -221,35 +221,35 @@ function ChapterCardBody({
 
       <div
         data-pending={pending ? "true" : undefined}
-        className={`chapter-card relative z-10 flex h-full min-h-[146px] flex-row items-stretch overflow-hidden rounded-[16px] border transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none motion-reduce:transition-none ${
+        className={`chapter-card relative z-10 flex h-full min-h-[132px] sm:min-h-[146px] flex-row items-stretch overflow-hidden rounded-[15px] sm:rounded-[16px] border transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none motion-reduce:transition-none ${
           pending
             ? "scale-[0.985] motion-reduce:scale-100"
             : "group-hover:-translate-y-1 group-hover:scale-[1.015] group-active:scale-[0.985] motion-reduce:group-hover:translate-y-0 motion-reduce:group-hover:scale-100 motion-reduce:group-active:scale-100"
         }`}
       >
         {/* Left Main Content Area */}
-        <div className="flex flex-1 min-w-0 flex-col justify-between px-3.5 py-4">
+        <div className="flex flex-1 min-w-0 flex-col justify-between px-2.5 py-3 sm:px-3.5 sm:py-4">
           <div>
             {/* Top Icon + Subtle Completion Status */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="chapter-card-icon inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-100/80 text-slate-700 transition-all duration-200 group-hover:scale-105">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+              <span className="chapter-card-icon inline-flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-[9px] sm:rounded-[10px] bg-slate-100/80 text-slate-700 transition-all duration-200 group-hover:scale-105">
                 <ChapterIcon title={chapter.title} index={chapterIndex} />
               </span>
 
               {isVideosMode ? (
                 videosCount > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200/70 bg-amber-50 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-amber-800">
+                  <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-amber-200/70 bg-amber-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-amber-800">
                     <PlayCircle className="h-2.5 w-2.5" />
                     Ready
                   </span>
                 ) : (
-                  <span className="inline-flex items-center rounded-full border border-slate-200/70 bg-slate-50 px-2 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span className="inline-flex items-center rounded-full border border-slate-200/70 bg-slate-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
                     Soon
                   </span>
                 )
               ) : (
                 isCompleted && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-emerald-700">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700">
                     Done
                   </span>
                 )
@@ -257,28 +257,38 @@ function ChapterCardBody({
             </div>
 
             {/* Chapter Title */}
-            <h2 className="chapter-card-title mt-3 mb-2.5 line-clamp-2 text-[13.5px] sm:text-[14px] font-bold leading-snug tracking-tight text-[#171B2A] transition-colors duration-200">
+            <h2 className="chapter-card-title mt-2 mb-2 sm:mt-3 sm:mb-2.5 line-clamp-2 text-[12px] sm:text-[14px] font-bold leading-snug tracking-tight text-[#171B2A] transition-colors duration-200">
               {chapter.title}
             </h2>
           </div>
 
           {/* Footer Metadata & Action */}
-          <div className="flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-[11px] transition-colors duration-200">
-            <span className="font-medium text-[#64748B] transition-colors">
-              {isVideosMode
-                ? `${videosCount} ${videosCount === 1 ? "Lecture" : "Lectures"}`
-                : `${chapter.topicsCount} ${chapter.topicsCount === 1 ? "Topic" : "Topics"}`}
+          <div className="flex items-center justify-between gap-1 border-t border-slate-200/70 pt-2 sm:pt-2.5 text-[10px] sm:text-[11px] transition-colors duration-200">
+            <span className="font-medium text-[#64748B] truncate transition-colors">
+              {isVideosMode ? (
+                <>
+                  {videosCount}{" "}
+                  <span className="sm:hidden">
+                    {videosCount === 1 ? "Lec" : "Lecs"}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {videosCount === 1 ? "Lecture" : "Lectures"}
+                  </span>
+                </>
+              ) : (
+                `${chapter.topicsCount} ${chapter.topicsCount === 1 ? "Topic" : "Topics"}`
+              )}
             </span>
 
-            <span className="chapter-card-open inline-flex items-center gap-1 font-semibold text-[#64748B] transition-colors duration-200">
+            <span className="chapter-card-open inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#64748B] shrink-0 transition-colors duration-200">
               <span>{isVideosMode ? "Watch" : "Open"}</span>
-              <ArrowRight className="h-3 w-3 transition-transform duration-200 group-hover:translate-x-0.5" />
+              <ArrowRight className="h-2.5 w-2.5 sm:h-3 sm:w-3 transition-transform duration-200 group-hover:translate-x-0.5" />
             </span>
           </div>
         </div>
 
         {/* Right-Hand Vertical Two-Tone Color Bar (Dynamic per Chapter) */}
-        <div className="relative flex w-9 sm:w-10 shrink-0 flex-col self-stretch">
+        <div className="relative flex w-7 sm:w-10 shrink-0 flex-col self-stretch">
           {/* Subtle fold shadow along seam between card surface & color strip */}
           <span
             aria-hidden
@@ -286,8 +296,8 @@ function ChapterCardBody({
           />
 
           {/* Top Darker Cap with Crisp Chapter Number */}
-          <div className="flex h-10 sm:h-11 items-center justify-center bg-[var(--chapter-cap)] transition-opacity duration-200 group-active:opacity-90">
-            <span className="font-mono text-xs font-extrabold tracking-tight text-white tabular-nums">
+          <div className="flex h-8 sm:h-11 items-center justify-center bg-[var(--chapter-cap)] transition-opacity duration-200 group-active:opacity-90">
+            <span className="font-mono text-[10.5px] sm:text-xs font-extrabold tracking-tight text-white tabular-nums">
               {paddedNumber}
             </span>
           </div>
@@ -333,8 +343,8 @@ export function ChaptersGridClient({
         </h1>
       </div>
 
-      {/* Container-Responsive Auto-Fill Grid (never squishes when RHS panel toggles) */}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(215px,1fr))] auto-rows-fr gap-4">
+      {/* Container-Responsive Grid: 2-per-row on Phones, Auto-Fill on >= sm */}
+      <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(215px,1fr))] auto-rows-fr gap-2.5 sm:gap-4">
         {chapters.map((chapter, index) => {
           const isCompleted = progress.completedUnits.includes(chapter.unit_number);
           const cardHref = isVideosMode

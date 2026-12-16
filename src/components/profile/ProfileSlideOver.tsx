@@ -57,28 +57,53 @@ export function ProfileSlideOver() {
       }`}
       aria-hidden={!isOpen}
     >
-      {/* Subtle Backdrop Blur */}
+      {/* Desktop: Subtle Backdrop Blur | Phone: Full-Screen Right-Slide Page */}
       <div
         onClick={closeProfile}
-        className={`absolute inset-0 bg-slate-900/25 backdrop-blur-[2px] transition-opacity duration-300 ${
+        className={`hidden md:block absolute inset-0 bg-slate-900/25 backdrop-blur-[2px] transition-opacity duration-300 ${
           isOpen ? "opacity-100" : "opacity-0"
         }`}
       />
 
-      {/* Right-Side Slide-Over Drawer with Top Warm Ambient Glow (Rounded on Left Edges Only) */}
+      {/* Mobile: Full-Screen Separate Page sliding in from right | Desktop: Right Slide-Over Drawer */}
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Student Profile"
-        className={`absolute right-0 top-0 bottom-0 w-full max-w-[430px] rounded-tl-[24px] rounded-bl-[24px] rounded-tr-none rounded-br-none sm:rounded-tl-[28px] sm:rounded-bl-[28px] overflow-hidden bg-gradient-to-b from-[#FFFDF9] via-[#FAF9FC] to-[#F5F3FB] border-l border-slate-200/70 shadow-2xl flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`absolute inset-0 md:inset-auto md:right-0 md:top-0 md:bottom-0 w-full md:max-w-[430px] rounded-none md:rounded-tl-[28px] md:rounded-bl-[28px] overflow-hidden bg-[#F8FAFC] md:bg-gradient-to-b md:from-[#FFFDF9] md:via-[#FAF9FC] md:to-[#F5F3FB] md:border-l md:border-slate-200/70 md:shadow-2xl flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
-        {/* Soft top-right warm glow (matching reference image) */}
-        <div className="pointer-events-none absolute -top-16 -right-16 w-52 h-52 rounded-full bg-gradient-to-b from-amber-300/20 via-orange-200/10 to-transparent blur-3xl" />
+        {/* Soft top-right warm glow (Desktop drawer accent) */}
+        <div className="hidden md:block pointer-events-none absolute -top-16 -right-16 w-52 h-52 rounded-full bg-gradient-to-b from-amber-300/20 via-orange-200/10 to-transparent blur-3xl" />
 
-        {/* Top Drawer Header */}
-        <div className="relative z-10 px-6 pt-5 pb-3 shrink-0 flex items-center justify-between gap-3">
+        {/* Mobile Native Page Header (< md) */}
+        <div className="md:hidden relative z-10 px-4 pt-3.5 pb-3 bg-white border-b border-[#E2E8F0]/80 shrink-0 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (isMain) {
+                closeProfile();
+              } else {
+                setCurrentView("main");
+              }
+            }}
+            aria-label={isMain ? "Back to workspace" : "Back to profile"}
+            className="inline-flex items-center gap-1 py-1.5 px-2 -ml-2 rounded-xl text-xs font-bold text-[#171B2A] active:bg-slate-100 transition-colors cursor-pointer touch-manipulation"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>Back</span>
+          </button>
+
+          <h2 className="text-[15px] font-extrabold tracking-[-0.015em] text-[#171B2A] truncate">
+            {VIEW_TITLES[currentView]}
+          </h2>
+
+          <span aria-hidden="true" className="w-12 shrink-0" />
+        </div>
+
+        {/* Desktop Drawer Header (>= md) */}
+        <div className="hidden md:flex relative z-10 px-6 pt-5 pb-3 shrink-0 items-center justify-between gap-3">
           {isMain ? (
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
               Profile
@@ -111,7 +136,7 @@ export function ProfileSlideOver() {
         </div>
 
         {/* Scrollable Body Content with Smooth Redirection Transition */}
-        <div className="relative z-10 flex-1 overflow-y-auto px-6 py-2">
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-2">
           {isOpen && (
             <div key={currentView} className="animate-profile-view">
               {currentView === "main" && <ProfileMainView />}

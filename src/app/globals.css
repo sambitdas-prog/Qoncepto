@@ -103,18 +103,26 @@ body {
   font-family: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Custom Qoncepto Scrollbars (Cross-browser, Theme-aligned) */
+/* Custom Qoncepto Scrollbars — Ultra-thin light single strip, no stepper arrows */
 
-/* Firefox & standard CSS */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+/* Firefox only (keeping standard scrollbar-* off Chromium prevents Windows up/down arrows) */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(214, 230, 255, 0.709) transparent;
+  }
 }
 
-/* WebKit (Chrome, Edge, Safari, Opera) */
+/* WebKit / Blink (Chrome, Edge, Safari, Opera) */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-track {
@@ -122,23 +130,17 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
+  background-color: rgba(148, 163, 184, 0.36);
   border-radius: 9999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-  transition: background-color 0.2s ease-in-out;
+  transition: background-color 0.2s ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  background-color: rgba(148, 163, 184, 0.6);
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background-color: #6366f1;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  background-color: rgba(100, 116, 139, 0.72);
 }
 
 ::-webkit-scrollbar-corner {
@@ -483,23 +485,25 @@ body {
   }
 }
 
-@keyframes qonceptoSheetUp {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 .qoncepto-seek-chevron {
   animation: qonceptoSeekChevron 520ms ease-in-out infinite;
 }
 
-.qoncepto-sheet-enter {
-  animation: qonceptoSheetUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.qoncepto-liquid-glass {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(248, 250, 252, 0.68) 52%,
+    rgba(255, 255, 255, 0.76) 100%
+  );
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.05),
+    0 24px 56px -14px rgba(15, 23, 42, 0.24),
+    0 6px 18px -6px rgba(15, 23, 42, 0.1);
 }
 
 /* ========================================================= */

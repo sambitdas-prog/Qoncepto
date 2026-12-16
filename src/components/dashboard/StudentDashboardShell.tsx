@@ -120,7 +120,7 @@ function BentoSubjectCard({
   } as CSSProperties;
 
   const wrapperClass =
-    "group relative block h-full w-full text-left rounded-[18px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC]";
+    "group relative block h-full w-full text-left rounded-[16px] sm:rounded-[18px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC]";
 
   const body = (
     <>
@@ -134,18 +134,18 @@ function BentoSubjectCard({
         className="pointer-events-none absolute -inset-1.5 z-0 rounded-[22px] blur-lg transform-gpu opacity-0 scale-95 transition-all duration-300 ease-out group-hover:opacity-45 group-hover:scale-[1.02] group-active:opacity-30 group-active:scale-100 motion-reduce:hidden"
       />
 
-      <div className="chapter-card relative z-10 h-full w-full rounded-[18px] border p-3.5 flex flex-col justify-between gap-3 overflow-hidden transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1 group-hover:scale-[1.01] group-active:scale-[0.985]">
+      <div className="chapter-card relative z-10 h-full w-full rounded-[16px] sm:rounded-[18px] border p-2.5 sm:p-3.5 flex flex-col justify-between gap-2 sm:gap-3 overflow-hidden transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1 group-hover:scale-[1.01] group-active:scale-[0.985]">
         {/* Row 1: Compact Icon Tile + Dynamic OKLCH Code Pill + Action Arrow */}
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             <div
               style={{
                 backgroundColor: palette.hoverBgHex,
                 color: palette.capHex,
               }}
-              className="chapter-card-icon h-9 w-9 rounded-[11px] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+              className="chapter-card-icon h-7 w-7 sm:h-9 sm:w-9 rounded-[9px] sm:rounded-[11px] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
             >
-              <Icon className="h-[17px] w-[17px]" />
+              <Icon className="h-3.5 w-3.5 sm:h-[17px] sm:w-[17px]" />
             </div>
             <div className="min-w-0 flex items-center gap-1.5">
               <span
@@ -154,50 +154,50 @@ function BentoSubjectCard({
                   borderColor: palette.hoverBorderHex,
                   color: palette.capHex,
                 }}
-                className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums"
+                className="inline-flex items-center rounded-full border px-1.5 sm:px-2 py-0.5 font-mono text-[9px] sm:text-[9.5px] font-semibold tabular-nums truncate"
               >
                 {subject.code}
               </span>
               {ctaHint && (
-                <span className="font-mono text-[9.5px] font-medium text-slate-400 truncate">
+                <span className="hidden sm:inline font-mono text-[9.5px] font-medium text-slate-400 truncate">
                   {ctaHint}
                 </span>
               )}
             </div>
           </div>
 
-          <span className="chapter-card-open flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100/80 text-slate-400 transition-colors">
+          <span className="chapter-card-open hidden sm:flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100/80 text-slate-400 transition-colors">
             <ArrowUpRight className="h-3 w-3 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </span>
         </div>
 
         {/* Row 2: Subject Title */}
         <div>
-          <h3 className="chapter-card-title text-[14px] font-bold tracking-[-0.015em] text-[#171B2A] leading-snug line-clamp-1 transition-colors">
+          <h3 className="chapter-card-title text-[12.5px] sm:text-[14px] font-bold tracking-[-0.015em] text-[#171B2A] leading-snug line-clamp-2 sm:line-clamp-1 transition-colors">
             {subject.name}
           </h3>
         </div>
 
         {/* Row 3: Compact 2-Cell Bento Metrics + Dynamic Progress */}
-        <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-2 gap-1.5">
-            <div className="rounded-[10px] bg-slate-50/90 border border-slate-100 px-2 py-1.5 flex items-center gap-1.5">
-              <BookOpen className="h-3 w-3 text-slate-400 shrink-0" />
-              <span className="font-mono text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
+        <div className="flex flex-col gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-2 gap-1 sm:gap-1.5">
+            <div className="rounded-[8px] sm:rounded-[10px] bg-slate-50/90 border border-slate-100 px-1.5 py-1 sm:px-2 sm:py-1.5 flex items-center gap-1 sm:gap-1.5 min-w-0">
+              <BookOpen className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-slate-400 shrink-0" />
+              <span className="font-mono text-[9.5px] sm:text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
                 {totalUnits} {totalUnits === 1 ? "Unit" : "Units"}
               </span>
             </div>
 
-            <div className="rounded-[10px] bg-slate-50/90 border border-slate-100 px-2 py-1.5 flex items-center gap-1.5">
-              <Clock className="h-3 w-3 text-slate-400 shrink-0" />
-              <span className="font-mono text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
+            <div className="rounded-[8px] sm:rounded-[10px] bg-slate-50/90 border border-slate-100 px-1.5 py-1 sm:px-2 sm:py-1.5 flex items-center gap-1 sm:gap-1.5 min-w-0">
+              <Clock className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-slate-400 shrink-0" />
+              <span className="font-mono text-[9.5px] sm:text-[10.5px] font-semibold text-[#171B2A] leading-none tabular-nums truncate">
                 ~{estHours}h
               </span>
             </div>
           </div>
 
           <div>
-            <div className="flex items-center justify-between text-[11px] mb-1">
+            <div className="flex items-center justify-between text-[10px] sm:text-[11px] mb-1">
               <span className="inline-flex items-center gap-1 text-[#64748B] font-medium">
                 <CheckCircle2 className="h-2.5 w-2.5 text-slate-400" />
                 <span>
@@ -271,7 +271,8 @@ function StudentDashboardContent({
     rawTab === "ppts" ||
     rawTab === "short-notes" ||
     rawTab === "tests" ||
-    rawTab === "explore"
+    rawTab === "explore" ||
+    rawTab === "settings"
       ? rawTab
       : "courses";
 
@@ -368,7 +369,7 @@ function StudentDashboardContent({
         </div>
 
         {filteredSubjects.length > 0 ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
             {filteredSubjects.map((subject, idx) => (
               <BentoSubjectCard
                 key={subject.id}
@@ -412,7 +413,7 @@ function StudentDashboardContent({
             {overallProgress.totalUnits} Total Units
           </span>
         </div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
           {subjects.map((subject, idx) => (
             <BentoSubjectCard
               key={subject.id}
@@ -438,7 +439,7 @@ function StudentDashboardContent({
             Professor-Led
           </span>
         </div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
           {subjects.map((subject, idx) => (
             <BentoSubjectCard
               key={subject.id}
@@ -523,7 +524,7 @@ function StudentDashboardContent({
             {meta.subtitle}
           </span>
         </div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-3.5 pb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
           {subjects.map((subject, idx) => (
             <BentoSubjectCard
               key={subject.id}
@@ -558,6 +559,16 @@ function StudentDashboardContent({
             <span>Professor Checked</span>
           </span>
         </div>
+      </div>
+    );
+  }
+
+  if (activeTab === "settings") {
+    return (
+      <div className="flex-1 flex flex-col">
+        <h1 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+          Settings
+        </h1>
       </div>
     );
   }

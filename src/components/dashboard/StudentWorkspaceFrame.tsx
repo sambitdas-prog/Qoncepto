@@ -3,7 +3,7 @@
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
   Bell,
@@ -14,6 +14,7 @@ import {
   FileText,
   FolderKanban,
   History,
+  LogOut,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -21,10 +22,12 @@ import {
   Presentation,
   Radio,
   Settings,
+  UserCircle2,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
 import { useOptionalStudentProfile } from "@/components/profile/StudentProfileContext";
+import { performStudentSignOut } from "@/lib/auth/client-signout";
 import {
   formatRelativeTime,
   useBatchUpdatesBroadcaster,
@@ -42,7 +45,8 @@ export type WorkspaceNavTab =
   | "ppts"
   | "short-notes"
   | "tests"
-  | "explore";
+  | "explore"
+  | "settings";
 
 export interface StudentWorkspaceFrameProps {
   studentName: string;
@@ -61,7 +65,7 @@ export interface StudentWorkspaceFrameProps {
 }
 
 const PRIMARY_NAV_ITEMS: ReadonlyArray<{
-  id: Exclude<WorkspaceNavTab, "explore">;
+  id: Exclude<WorkspaceNavTab, "explore" | "settings">;
   label: string;
   shortLabel: string;
   href: string;
@@ -195,7 +199,8 @@ function resolveActiveTab(
     tabParam === "ppts" ||
     tabParam === "short-notes" ||
     tabParam === "tests" ||
-    tabParam === "explore"
+    tabParam === "explore" ||
+    tabParam === "settings"
   ) {
     return tabParam;
   }
@@ -257,6 +262,8 @@ function StudentWorkspaceFrameInner({
   const profile = useOptionalStudentProfile();
 
   const [bellOpen, setBellOpen] = useState(false);
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [rightRailOpen, setRightRailOpen] = useState(false);
 
   const isStandaloneReaderOrPlayer =
@@ -298,15 +305,29 @@ function StudentWorkspaceFrameInner({
   }
 
   const handleOpenProfile = () => {
+    setAvatarMenuOpen(false);
+    setBellOpen(false);
     profile?.openProfile("main");
   };
+
+  const handleMobileSignOut = async () => {
+    try {
+      setSigningOut(true);
+      setAvatarMenuOpen(false);
+      await performStudentSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const isSettingsView = activeTab === "settings";
 
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] w-full lg:overflow-hidden bg-white text-[#171B2A] flex flex-col lg:flex-row antialiased">
       {/* ================================================================ */}
       {/* MOBILE / TABLET (< lg): Embedded Minimal Top Bar                 */}
       {/* ================================================================ */}
-      <div className="lg:hidden px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-3 bg-white">
+      <div className="lg:hidden relative z-30 px-3.5 pt-3 pb-2 flex items-center justify-between gap-3 bg-white shrink-0">
         <Link href="/app/dashboard" className="shrink-0">
           <Logo size="md" />
         </Link>
@@ -314,9 +335,17 @@ function StudentWorkspaceFrameInner({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setBellOpen((v) => !v)}
-            aria-label="Toggle updates"
-            className="relative h-9 w-9 rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#171B2A] cursor-pointer"
+            onClick={() => {
+              setAvatarMenuOpen(false);
+              setBellOpen((v) => !v);
+            }}
+            aria-label="Toggle latest updates"
+            aria-expanded={bellOpen}
+            className={`relative h-9 w-9 rounded-[12px] border flex items-center justify-center transition-colors cursor-pointer ${
+              bellOpen
+                ? "bg-[#FFFBEB] border-amber-300/80 text-amber-700"
+                : "bg-[#F8FAFC] border-[#E2E8F0] text-[#171B2A]"
+            }`}
           >
             <Bell className="h-4 w-4" />
             {realtimeUpdates.length > 0 && (
@@ -328,9 +357,16 @@ function StudentWorkspaceFrameInner({
 
           <button
             type="button"
-            onClick={handleOpenProfile}
-            aria-label="Open student profile"
-            className="h-9 w-9 rounded-full ring-2 ring-amber-200/80 overflow-hidden bg-[#171B2A] text-[#FEF08A] text-xs font-extrabold flex items-center justify-center cursor-pointer"
+            onClick={() => {
+              setBellOpen(false);
+              setAvatarMenuOpen((v) => !v);
+            }}
+            aria-label="Open account menu"
+            aria-expanded={avatarMenuOpen}
+            aria-haspopup="menu"
+            className={`h-9 w-9 rounded-full ring-2 overflow-hidden bg-[#171B2A] text-[#FEF08A] text-xs font-extrabold flex items-center justify-center transition-all cursor-pointer ${
+              avatarMenuOpen ? "ring-amber-400 scale-[1.03]" : "ring-amber-200/80"
+            }`}
           >
             {liveAvatarUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
@@ -345,6 +381,203 @@ function StudentWorkspaceFrameInner({
           </button>
         </div>
       </div>
+
+      {/* MOBILE FLOATING FROSTED-GLASS LATEST UPDATES POPUP */}
+      <AnimatePresence>
+        {bellOpen && (
+          <motion.div
+            key="mobile-updates-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setBellOpen(false)}
+            className="lg:hidden fixed inset-0 z-50 bg-slate-950/15 backdrop-blur-[2px]"
+          >
+            <motion.div
+              key="mobile-updates-card"
+              role="dialog"
+              aria-label="Latest updates"
+              initial={{ opacity: 0, scale: 0.92, y: -12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: -10 }}
+              transition={{
+                type: "spring",
+                stiffness: 420,
+                damping: 30,
+                mass: 0.78,
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="qoncepto-liquid-glass relative mx-3 mt-[60px] max-w-md sm:mx-auto rounded-[24px] p-4 text-[#171B2A] origin-top-right overflow-hidden"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+              />
+
+              <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-900/[0.08]">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13.5px] font-extrabold tracking-[-0.015em] text-[#171B2A]">
+                    Latest Updates
+                  </span>
+                  {hasPurchasedBatch ? (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-emerald-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <span>
+                        {realtimeUpdates.length > 0
+                          ? `${realtimeUpdates.length} Live`
+                          : "Live"}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10px] font-medium text-slate-500">
+                      Free Access
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBellOpen(false)}
+                  className="text-[11.5px] font-semibold text-amber-700 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              {!hasPurchasedBatch ? (
+                <div className="rounded-[16px] border border-dashed border-slate-900/12 bg-white/55 px-4 py-5 text-center">
+                  <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/85 border border-slate-200/80 text-slate-400">
+                    <BellOff className="h-4 w-4" />
+                  </div>
+                  <p className="mt-2.5 text-xs font-bold text-[#171B2A]">
+                    No batch updates
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">
+                    Live alerts for newly uploaded chapter notes and video
+                    lectures appear here when you enroll in a semester batch.
+                  </p>
+                </div>
+              ) : realtimeUpdates.length > 0 ? (
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {realtimeUpdates.slice(0, 6).map((item) => {
+                    const style = UPDATE_STYLE[item.type] ?? UPDATE_STYLE.notes;
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.href}
+                        onClick={() => setBellOpen(false)}
+                        className={`block rounded-[14px] p-3 border-l-4 ${style.cardCls}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-mono text-[9.5px] font-bold uppercase tracking-wider ${style.labelCls}`}
+                          >
+                            {item.subjectCode} · {style.label}
+                          </span>
+                          <span className="font-mono text-[10px] font-medium text-[#64748B] tabular-nums shrink-0">
+                            {formatRelativeTime(item.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs font-semibold leading-snug text-[#171B2A] line-clamp-2">
+                          {item.title}
+                        </p>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-[16px] border border-slate-900/10 bg-white/55 px-4 py-5 text-center">
+                  <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                    <Radio className="h-4 w-4" />
+                  </div>
+                  <p className="mt-2.5 text-xs font-bold text-[#171B2A]">
+                    Listening for batch updates
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">
+                    Whenever new notes or video lectures are uploaded for your
+                    Semester {semesterNumber} batch, they will appear here live.
+                  </p>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* MOBILE FLOATING FROSTED-GLASS AVATAR ACCOUNT MENU */}
+      <AnimatePresence>
+        {avatarMenuOpen && (
+          <motion.div
+            key="mobile-avatar-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={() => setAvatarMenuOpen(false)}
+            className="lg:hidden fixed inset-0 z-50 bg-slate-950/10 backdrop-blur-[1.5px]"
+          >
+            <motion.div
+              key="mobile-avatar-menu"
+              role="menu"
+              aria-label="Account options"
+              initial={{ opacity: 0, scale: 0.9, y: -10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: -8 }}
+              transition={{
+                type: "spring",
+                stiffness: 440,
+                damping: 30,
+                mass: 0.72,
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="qoncepto-liquid-glass fixed right-3 top-[60px] w-52 overflow-hidden rounded-[20px] p-1.5 text-[#171B2A] origin-top-right"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+              />
+
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleOpenProfile}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-[#171B2A] active:bg-white/70 transition-colors cursor-pointer touch-manipulation"
+                >
+                  <UserCircle2 className="h-4 w-4 text-slate-600 shrink-0" />
+                  <span>User Profile</span>
+                </button>
+
+                <Link
+                  href="/app/dashboard?tab=settings"
+                  role="menuitem"
+                  onClick={() => setAvatarMenuOpen(false)}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-[#171B2A] active:bg-white/70 transition-colors touch-manipulation"
+                >
+                  <Settings className="h-4 w-4 text-slate-600 shrink-0" />
+                  <span>Settings</span>
+                </Link>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="my-1.5 mx-2 h-px bg-slate-900/[0.08]"
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={signingOut}
+                onClick={() => void handleMobileSignOut()}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-rose-600 active:bg-rose-50/80 transition-colors cursor-pointer touch-manipulation disabled:opacity-50"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ================================================================ */}
       {/* COLUMN 1 (Desktop): Persistent Left Sidebar on White Background  */}
@@ -426,14 +659,30 @@ function StudentWorkspaceFrameInner({
               <span className="relative z-10">Explore Courses</span>
             </Link>
 
-            <button
-              type="button"
-              onClick={handleOpenProfile}
-              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-[13.5px] font-semibold text-[#64748B] hover:text-[#171B2A] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+            <Link
+              href="/app/dashboard?tab=settings"
+              className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[12px] text-[13.5px] transition-colors ${
+                isSettingsView
+                  ? "text-[#171B2A] font-bold"
+                  : "text-[#64748B] hover:text-[#171B2A] hover:bg-[#F8FAFC] font-semibold"
+              }`}
             >
-              <Settings className="h-[18px] w-[18px] text-slate-400 shrink-0" />
-              <span>Settings</span>
-            </button>
+              {isSettingsView && (
+                <motion.span
+                  layoutId="dash-sidebar-active"
+                  transition={SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-[12px] bg-[#FFFBEB] border border-amber-200/70"
+                >
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#F59E0B]" />
+                </motion.span>
+              )}
+              <Settings
+                className={`relative z-10 h-[18px] w-[18px] shrink-0 ${
+                  isSettingsView ? "text-amber-600" : "text-slate-400"
+                }`}
+              />
+              <span className="relative z-10">Settings</span>
+            </Link>
           </div>
         </div>
 
@@ -470,14 +719,14 @@ function StudentWorkspaceFrameInner({
       {/* COLUMN 2 (Center): Floating Main Body hosting ALL Workspace Pages*/}
       {/* ================================================================ */}
       <main
-        className={`relative flex-1 min-w-0 min-h-0 bg-[#F8FAFC] mx-3 mb-4 sm:mx-5 lg:ml-0 lg:my-5 rounded-[24px] lg:rounded-[28px] border border-[#E2E8F0]/90 shadow-[0_12px_36px_-14px_rgba(15,23,42,0.06)] px-4 py-5 sm:p-6 lg:p-7 flex flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`relative flex-1 min-w-0 min-h-0 bg-[#F8FAFC] mx-2.5 mb-3 sm:mx-5 sm:mb-5 lg:ml-0 lg:my-5 rounded-[22px] sm:rounded-[24px] lg:rounded-[28px] border border-[#E2E8F0]/90 shadow-[0_12px_36px_-14px_rgba(15,23,42,0.06)] px-3.5 pt-4 pb-3 sm:p-6 lg:p-7 flex flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           rightRailOpen ? "lg:mr-0" : "lg:mr-6"
         }`}
       >
         {/* Persistent Top Header inside the Floating Body */}
         <div
           className={`flex items-center justify-between gap-4 shrink-0 ${
-            subpageNav ? "mb-3" : "mb-4"
+            subpageNav || isSettingsView ? "mb-3" : "mb-4"
           }`}
         >
           {subpageNav ? (
@@ -487,6 +736,14 @@ function StudentWorkspaceFrameInner({
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{subpageNav.backLabel}</span>
+            </Link>
+          ) : isSettingsView ? (
+            <Link
+              href="/app/dashboard"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] hover:text-[#171B2A] transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back</span>
             </Link>
           ) : (
             <div className="min-w-0">
@@ -597,101 +854,51 @@ function StudentWorkspaceFrameInner({
           </div>
         </div>
 
-        {/* Mobile / Tablet Compact Horizontal Navigation Strip */}
-        <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 mb-4 shrink-0">
-          {PRIMARY_NAV_ITEMS.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <Link
-                key={item.id}
-                href={item.href}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                  isActive
-                    ? "bg-[#171B2A] text-[#FEF08A]"
-                    : "bg-white border border-[#E2E8F0] text-[#64748B]"
-                }`}
-              >
-                {item.shortLabel}
-              </Link>
-            );
-          })}
-          <Link
-            href="/app/dashboard?tab=explore"
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-              activeTab === "explore"
-                ? "bg-[#171B2A] text-[#FEF08A]"
-                : "bg-white border border-[#E2E8F0] text-[#64748B]"
-            }`}
-          >
-            Explore
-          </Link>
-          <button
-            type="button"
-            onClick={handleOpenProfile}
-            className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap bg-white border border-[#E2E8F0] text-[#64748B] cursor-pointer"
-          >
-            Settings
-          </button>
-        </div>
-
-        {/* Mobile Notification Banner */}
-        {bellOpen && (
-          <div className="lg:hidden mb-4 rounded-[16px] bg-white border border-[#E2E8F0] p-3.5 shadow-sm shrink-0">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-bold text-[#171B2A]">
-                Recent Updates
-              </span>
-              <button
-                type="button"
-                onClick={() => setBellOpen(false)}
-                className="text-[11px] font-semibold text-amber-700"
-              >
-                Dismiss
-              </button>
-            </div>
-            {hasPurchasedBatch ? (
-              realtimeUpdates.length > 0 ? (
-                <div className="space-y-1.5">
-                  {realtimeUpdates.slice(0, 3).map((item) => (
-                    <Link
-                      key={item.id}
-                      href={item.href}
-                      onClick={() => setBellOpen(false)}
-                      className="block rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs text-[#171B2A]"
-                    >
-                      <span className="font-semibold">{item.subjectName}:</span>{" "}
-                      <span className="text-[#64748B]">{item.title}</span>
-                    </Link>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-[#64748B]">
-                  All caught up! New notes and video uploads for your batch will
-                  appear here live.
-                </p>
-              )
-            ) : (
-              <p className="text-xs text-[#64748B]">
-                No batch updates — live upload alerts are enabled for purchased
-                semester batches.
-              </p>
-            )}
+        {/* Mobile / Tablet Compact Horizontal Navigation Strip (hidden on dedicated Settings page) */}
+        {!isSettingsView && (
+          <div className="lg:hidden no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 mb-3.5 shrink-0">
+            {PRIMARY_NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
+                    isActive
+                      ? "bg-[#FFFBEB] border border-amber-300/90 text-amber-900 font-bold shadow-[0_2px_8px_-2px_rgba(245,158,11,0.2)]"
+                      : "bg-white border border-[#E2E8F0] text-[#64748B] font-semibold active:bg-slate-50"
+                  }`}
+                >
+                  {item.shortLabel}
+                </Link>
+              );
+            })}
+            <Link
+              href="/app/dashboard?tab=explore"
+              className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
+                activeTab === "explore"
+                  ? "bg-[#FFFBEB] border border-amber-300/90 text-amber-900 font-bold shadow-[0_2px_8px_-2px_rgba(245,158,11,0.2)]"
+                  : "bg-white border border-[#E2E8F0] text-[#64748B] font-semibold active:bg-slate-50"
+              }`}
+            >
+              Explore
+            </Link>
           </div>
         )}
 
         {/* Active Page Content Slot — negative margin + inner padding prevents hover glow/shadow clipping */}
-        <div className="flex-1 min-h-0 flex flex-col lg:overflow-y-auto -mx-3 sm:-mx-4 px-3 sm:px-4 pt-2 pb-6">
+        <div className="flex-1 min-h-0 flex flex-col lg:overflow-y-auto -mx-2.5 sm:-mx-4 px-2.5 sm:px-4 pt-1.5 pb-4 sm:pt-2 sm:pb-6">
           {children}
         </div>
       </main>
 
       {/* ================================================================ */}
-      {/* COLUMN 3 (Right Rail): Smooth Swipe-In / Swipe-Out Profile Rail  */}
+      {/* COLUMN 3 (Right Rail): Desktop-Only Swipe-In / Swipe-Out Rail    */}
       {/* ================================================================ */}
       <aside
         aria-hidden={!rightRailOpen}
-        className={`bg-white shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          rightRailOpen ? "w-full lg:w-[328px]" : "w-full lg:w-0"
+        className={`hidden lg:block bg-white shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          rightRailOpen ? "lg:w-[328px]" : "lg:w-0"
         }`}
       >
         <div
