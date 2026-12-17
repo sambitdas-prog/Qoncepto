@@ -4,10 +4,22 @@ title = "Qoncepto Gitleaks Configuration"
 # Inherit Gitleaks' comprehensive default secret-detection rules
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Allow safe non-secret templates and lockfiles"
 paths = [
   '''^\.env\.example$''',
   '''^package-lock\.json$''',
   '''^public/pdfjs/.*$''',
+]
+
+[[allowlists]]
+description = "Allow deterministic dummy test fixtures in security unit tests"
+condition = "AND"
+paths = [
+  '''^tests/security/security-hardening\.test\.ts$''',
+]
+regexTarget = "match"
+regexes = [
+  '''a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef''',
+  '''sb_publishable_public_key_value_should_never_be_used''',
 ]
