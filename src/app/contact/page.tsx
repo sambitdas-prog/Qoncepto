@@ -51,7 +51,7 @@ export default function ContactGrievancePage() {
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={CONTACT_TOC_ITEMS}
             title="Support Sections"
@@ -140,7 +140,7 @@ export default function ContactGrievancePage() {
             {/* Body */}
             <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
               {/* Section 1 */}
-              <section id="customer-support" className="scroll-mt-6">
+              <section id="customer-support" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. General Customer Support
                 </h2>
@@ -180,7 +180,7 @@ export default function ContactGrievancePage() {
               </section>
 
               {/* Section 2 */}
-              <section id="email-directory" className="scroll-mt-6">
+              <section id="email-directory" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. Dedicated Department Email Channels
                 </h2>
@@ -233,7 +233,7 @@ export default function ContactGrievancePage() {
               </section>
 
               {/* Section 3 */}
-              <section id="operating-details" className="scroll-mt-6">
+              <section id="operating-details" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Registered Operating Details
                 </h2>
@@ -282,7 +282,7 @@ export default function ContactGrievancePage() {
               </section>
 
               {/* Section 4 */}
-              <section id="grievance-redressal" className="scroll-mt-6">
+              <section id="grievance-redressal" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. Grievance Redressal Mechanism
                 </h2>
@@ -335,7 +335,7 @@ export default function ContactGrievancePage() {
               </section>
 
               {/* Section 5 */}
-              <section id="resolution-timelines" className="scroll-mt-6">
+              <section id="resolution-timelines" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Complaint Submission &amp; Resolution Timelines
                 </h2>

@@ -32,7 +32,7 @@ export function scrollLegalToSection(el: HTMLElement): void {
       return;
     }
 
-    activeLegalScroll.lenis.scrollTo(el, { offset: -84 });
+    activeLegalScroll.lenis.scrollTo(el, { offset: -128 });
     return;
   }
 
@@ -53,7 +53,10 @@ export function scrollLegalToSection(el: HTMLElement): void {
 export function LegalSmoothScroll({ activeKey }: { activeKey: string }) {
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+      document.documentElement.dataset.reduceMotion === "true"
+    ) {
       return;
     }
 

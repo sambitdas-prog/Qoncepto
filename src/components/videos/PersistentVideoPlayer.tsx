@@ -44,6 +44,12 @@ import {
   X,
 } from "lucide-react";
 import { issueTopicDrmTicket } from "@/app/app/subjects/[subjectId]/notes/actions";
+import {
+  clearVideoResumeTime,
+  readVideoResumeTime,
+  saveVideoResumeTime,
+  useAppPreferences,
+} from "@/lib/settings/preferences";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { useVideoPip } from "./VideoPipContext";
 
@@ -387,6 +393,15 @@ export function PersistentVideoPlayer() {
     startRect: BoxRect;
   } | null>(null);
 
+  const { prefs: appPrefs } = useAppPreferences();
+  const videoResumeEnabledRef = useRef(appPrefs.videoResume);
+  const resumeRestoredTopicRef = useRef<string | null>(null);
+  const lastSavedResumeMsRef = useRef(0);
+
+  useEffect(() => {
+    videoResumeEnabledRef.current = appPrefs.videoResume;
+  }, [appPrefs.videoResume]);
+
   useEffect(() => {
     pipRectRef.current = pipRect;
   }, [pipRect]);
@@ -549,6 +564,8 @@ export function PersistentVideoPlayer() {
 
     let cancelled = false;
     autoPlayAttemptedRef.current = null;
+    resumeRestoredTopicRef.current = null;
+    lastSavedResumeMsRef.current = 0;
 
     queueMicrotask(() => {
       if (cancelled) return;
@@ -688,6 +705,33 @@ export function PersistentVideoPlayer() {
       videoEl.src = videoStreamUrl;
     }
   }, [videoStreamUrl, isVideoHls, isVideoLoading, attemptAutoPlay]);
+
+  // Persist exact playback position on lecture switch, tab backgrounding, or close
+  useEffect(() => {
+    if (!topicId) return;
+    const persistCurrent = () => {
+      if (!videoResumeEnabledRef.current) return;
+      const el = videoRef.current;
+      if (!el || !Number.isFinite(el.currentTime) || el.currentTime < 3) return;
+      saveVideoResumeTime(
+        topicId,
+        el.currentTime,
+        Number.isFinite(el.duration) ? el.duration : 0
+      );
+    };
+    const onVisibility = () => {
+      if (document.hidden) persistCurrent();
+    };
+    window.addEventListener("pagehide", persistCurrent);
+    window.addEventListener("beforeunload", persistCurrent);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      persistCurrent();
+      window.removeEventListener("pagehide", persistCurrent);
+      window.removeEventListener("beforeunload", persistCurrent);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [topicId]);
 
   // Sync playback rate & volume
   useEffect(() => {
@@ -1699,6 +1743,22 @@ export function PersistentVideoPlayer() {
               if (Number.isFinite(el.duration) && el.duration > 0) {
                 setDuration(el.duration);
               }
+              if (
+                topicId &&
+                videoResumeEnabledRef.current &&
+                resumeRestoredTopicRef.current !== topicId
+              ) {
+                const saved = readVideoResumeTime(topicId);
+                const maxSafe =
+                  Number.isFinite(el.duration) && el.duration > 10
+                    ? el.duration - 5
+                    : Number.POSITIVE_INFINITY;
+                if (saved !== null && saved < maxSafe) {
+                  el.currentTime = saved;
+                  setCurrentTime(saved);
+                }
+                resumeRestoredTopicRef.current = topicId;
+              }
               el.playbackRate = playbackRate;
               el.volume = volume;
               el.muted = isMuted;
@@ -1717,6 +1777,17 @@ export function PersistentVideoPlayer() {
               if (el.buffered.length > 0) {
                 setBufferedEnd(el.buffered.end(el.buffered.length - 1));
               }
+              if (topicId && videoResumeEnabledRef.current) {
+                const now = Date.now();
+                if (now - lastSavedResumeMsRef.current >= 3000) {
+                  lastSavedResumeMsRef.current = now;
+                  saveVideoResumeTime(
+                    topicId,
+                    el.currentTime,
+                    Number.isFinite(el.duration) ? el.duration : duration
+                  );
+                }
+              }
             }}
             onProgress={(e) => {
               const el = e.currentTarget;
@@ -1729,10 +1800,21 @@ export function PersistentVideoPlayer() {
               setIsBuffering(false);
               scheduleHideControls();
             }}
-            onPause={() => setIsPlaying(false)}
+            onPause={(e) => {
+              setIsPlaying(false);
+              if (topicId && videoResumeEnabledRef.current) {
+                const el = e.currentTarget;
+                saveVideoResumeTime(
+                  topicId,
+                  el.currentTime,
+                  Number.isFinite(el.duration) ? el.duration : duration
+                );
+              }
+            }}
             onEnded={() => {
               setIsPlaying(false);
               setControlsVisible(true);
+              if (topicId) clearVideoResumeTime(topicId);
             }}
             onWaiting={() => setIsBuffering(true)}
             onPlaying={() => setIsBuffering(false)}
@@ -2305,7 +2387,7 @@ export function PersistentVideoPlayer() {
                         }
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      className={`qoncepto-liquid-glass relative w-full overflow-hidden rounded-[28px] text-[#171B2A] ${
+                      className={`qoncepto-liquid-glass relative w-full overflow-hidden rounded-[28px] text-[#171B2A] dark:text-slate-100 ${
                         isLandscapeFullscreen
                           ? "max-w-sm mx-auto mb-3 pb-2"
                           : "max-w-md mb-[max(0.75rem,env(safe-area-inset-bottom))] pb-2"
@@ -2314,12 +2396,12 @@ export function PersistentVideoPlayer() {
                       {/* Subtle Specular Glass Rim Sheen */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+                        className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white dark:via-white/25 to-transparent"
                       />
 
                       {/* Drag Handle Pill */}
                       <div className="pt-2.5 pb-1.5 flex justify-center">
-                        <div className="w-10 h-1 rounded-full bg-slate-900/20" />
+                        <div className="w-10 h-1 rounded-full bg-slate-900/20 dark:bg-white/25" />
                       </div>
 
                       <AnimatePresence mode="wait" initial={false}>
@@ -2335,30 +2417,30 @@ export function PersistentVideoPlayer() {
                             <button
                               type="button"
                               onClick={() => setMobileSettingsView("quality")}
-                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 transition-colors cursor-pointer touch-manipulation"
+                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 dark:active:bg-white/10 transition-colors cursor-pointer touch-manipulation"
                             >
-                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A]">
-                                <SlidersHorizontal className="h-4 w-4 text-slate-600 shrink-0" />
+                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A] dark:text-slate-100">
+                                <SlidersHorizontal className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
                                 <span>Quality</span>
                               </span>
-                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                                 <span>{currentQualityLabel}</span>
-                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                                <ChevronRight className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                               </span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => setMobileSettingsView("speed")}
-                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 transition-colors cursor-pointer touch-manipulation"
+                              className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center justify-between gap-3 active:bg-white/60 dark:active:bg-white/10 transition-colors cursor-pointer touch-manipulation"
                             >
-                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A]">
-                                <Gauge className="h-4 w-4 text-slate-600 shrink-0" />
+                              <span className="flex items-center gap-3 text-[14px] font-semibold text-[#171B2A] dark:text-slate-100">
+                                <Gauge className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
                                 <span>Playback Speed</span>
                               </span>
-                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                              <span className="flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                                 <span>{currentSpeedLabel}</span>
-                                <ChevronRight className="h-4 w-4 text-slate-400" />
+                                <ChevronRight className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                               </span>
                             </button>
                           </motion.div>
@@ -2373,9 +2455,9 @@ export function PersistentVideoPlayer() {
                             <button
                               type="button"
                               onClick={() => setMobileSettingsView("main")}
-                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] flex items-center gap-2 text-xs font-bold text-[#171B2A] active:bg-white/50 transition-colors cursor-pointer touch-manipulation"
+                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.09] flex items-center gap-2 text-xs font-bold text-[#171B2A] dark:text-slate-100 active:bg-white/50 dark:active:bg-white/10 transition-colors cursor-pointer touch-manipulation"
                             >
-                              <ChevronLeft className="h-4 w-4 text-slate-600" />
+                              <ChevronLeft className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                               <span>Quality</span>
                             </button>
                             <div className="max-h-[46vh] overflow-y-auto px-2 py-1.5 space-y-0.5">
@@ -2384,8 +2466,8 @@ export function PersistentVideoPlayer() {
                                 onClick={() => handleSelectQuality(-1)}
                                 className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
                                   selectedQuality === -1
-                                    ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
-                                    : "border border-transparent text-slate-700 active:bg-white/55"
+                                    ? "bg-white/80 dark:bg-amber-400/15 border border-amber-400/45 text-[#171B2A] dark:text-[#FEF08A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                    : "border border-transparent text-slate-700 dark:text-slate-200 active:bg-white/55 dark:active:bg-white/10"
                                 }`}
                               >
                                 <span>
@@ -2395,7 +2477,7 @@ export function PersistentVideoPlayer() {
                                     : ""}
                                 </span>
                                 {selectedQuality === -1 && (
-                                  <Check className="h-4 w-4 text-amber-600" />
+                                  <Check className="h-4 w-4 text-amber-600 dark:text-[#FACC15]" />
                                 )}
                               </button>
 
@@ -2411,13 +2493,13 @@ export function PersistentVideoPlayer() {
                                     }
                                     className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
                                       isSelected
-                                        ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
-                                        : "border border-transparent text-slate-700 active:bg-white/55"
+                                        ? "bg-white/80 dark:bg-amber-400/15 border border-amber-400/45 text-[#171B2A] dark:text-[#FEF08A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent text-slate-700 dark:text-slate-200 active:bg-white/55 dark:active:bg-white/10"
                                     }`}
                                   >
                                     <span>{lvl.height}p</span>
                                     {isSelected && (
-                                      <Check className="h-4 w-4 text-amber-600" />
+                                      <Check className="h-4 w-4 text-amber-600 dark:text-[#FACC15]" />
                                     )}
                                   </button>
                                 );
@@ -2435,9 +2517,9 @@ export function PersistentVideoPlayer() {
                             <button
                               type="button"
                               onClick={() => setMobileSettingsView("main")}
-                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] flex items-center gap-2 text-xs font-bold text-[#171B2A] active:bg-white/50 transition-colors cursor-pointer touch-manipulation"
+                              className="w-full min-h-[42px] px-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.09] flex items-center gap-2 text-xs font-bold text-[#171B2A] dark:text-slate-100 active:bg-white/50 dark:active:bg-white/10 transition-colors cursor-pointer touch-manipulation"
                             >
-                              <ChevronLeft className="h-4 w-4 text-slate-600" />
+                              <ChevronLeft className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                               <span>Playback Speed</span>
                             </button>
                             <div className="max-h-[46vh] overflow-y-auto px-2 py-1.5 space-y-0.5">
@@ -2453,15 +2535,15 @@ export function PersistentVideoPlayer() {
                                     }}
                                     className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-[13.5px] transition-all cursor-pointer touch-manipulation ${
                                       isSelected
-                                        ? "bg-white/80 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
-                                        : "border border-transparent text-slate-700 active:bg-white/55"
+                                        ? "bg-white/80 dark:bg-amber-400/15 border border-amber-400/45 text-[#171B2A] dark:text-[#FEF08A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent text-slate-700 dark:text-slate-200 active:bg-white/55 dark:active:bg-white/10"
                                     }`}
                                   >
                                     <span>
                                       {rate === 1 ? "1x (Normal)" : `${rate}x`}
                                     </span>
                                     {isSelected && (
-                                      <Check className="h-4 w-4 text-amber-600" />
+                                      <Check className="h-4 w-4 text-amber-600 dark:text-[#FACC15]" />
                                     )}
                                   </button>
                                 );
@@ -2774,13 +2856,13 @@ export function PersistentVideoPlayer() {
                               damping: 30,
                               mass: 0.75,
                             }}
-                            className="qoncepto-liquid-glass absolute right-0 bottom-11 w-36 overflow-hidden rounded-[20px] p-1.5 text-[#171B2A] z-40 origin-bottom-right"
+                            className="qoncepto-liquid-glass absolute right-0 bottom-11 w-36 overflow-hidden rounded-[20px] p-1.5 text-[#171B2A] dark:text-slate-100 z-40 origin-bottom-right"
                           >
                             <span
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+                              className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white dark:via-white/25 to-transparent"
                             />
-                            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-900/[0.08] mb-1">
+                            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-900/[0.08] dark:border-white/[0.09] mb-1">
                               Speed
                             </div>
                             <div className="space-y-0.5">
@@ -2799,15 +2881,15 @@ export function PersistentVideoPlayer() {
                                     }}
                                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer ${
                                       isSelected
-                                        ? "bg-white/85 border border-amber-400/45 text-[#171B2A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
-                                        : "border border-transparent font-medium text-slate-700 hover:bg-white/60 hover:text-[#171B2A]"
+                                        ? "bg-white/85 dark:bg-amber-400/15 border border-amber-400/45 text-[#171B2A] dark:text-[#FEF08A] font-semibold shadow-[0_4px_14px_-4px_rgba(245,158,11,0.22)]"
+                                        : "border border-transparent font-medium text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10 hover:text-[#171B2A] dark:hover:text-white"
                                     }`}
                                   >
                                     <span>
                                       {rate === 1 ? "Normal (1x)" : `${rate}x`}
                                     </span>
                                     {isSelected && (
-                                      <Check className="h-3.5 w-3.5 text-amber-600" />
+                                      <Check className="h-3.5 w-3.5 text-amber-600 dark:text-[#FACC15]" />
                                     )}
                                   </button>
                                 );

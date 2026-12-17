@@ -33,13 +33,13 @@ export default function TermsOfUsePage() {
   const lastUpdated = PLATFORM_INFO.lastUpdated;
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white flex flex-col">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden overflow-x-clip bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white flex flex-col">
       <LegalHeader activeTab="terms" />
 
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={TERMS_TOC_ITEMS}
             title="Terms Sections"
@@ -50,35 +50,35 @@ export default function TermsOfUsePage() {
         {/* CONTAINER 2 (Right): Independent Document / Proforma Scroll Container */}
         <main
           id="legal-content-scroll"
-          className="flex-1 lg:h-full lg:overflow-y-auto px-6 sm:px-10 lg:px-14 xl:px-16 py-8 lg:py-12 bg-white"
+          className="flex-1 lg:h-full lg:overflow-y-auto px-4 sm:px-10 lg:px-14 xl:px-16 py-6 sm:py-8 lg:py-12 bg-white"
         >
-          <article className="max-w-3xl mx-auto pb-16">
+          <article className="max-w-3xl mx-auto pb-10 sm:pb-16">
             {/* Document Header */}
-            <header className="pb-8 border-b border-slate-200">
-              <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-wider text-slate-700 mb-4">
+            <header className="pb-6 sm:pb-8 border-b border-slate-200">
+              <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-700 mb-3 sm:mb-4">
                 <Scale className="h-3.5 w-3.5 text-slate-600" />
                 <span>Standard Legal Agreement</span>
               </div>
 
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-slate-900">
+              <h1 className="text-[26px] leading-[1.18] sm:text-4xl lg:text-5xl font-bold tracking-tight text-slate-900">
                 Terms &amp; Conditions
               </h1>
 
-              <p className="mt-4 text-base sm:text-lg text-slate-600 leading-relaxed">
+              <p className="mt-3 sm:mt-4 text-[14.5px] sm:text-lg text-slate-600 leading-relaxed">
                 These Terms &amp; Conditions (also referred to as our Terms of Use) govern your access to and usage of Qoncepto (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded font-mono text-slate-700">qoncepto.vercel.app</code>). By creating an account, purchasing a course bundle, or reviewing study material on this platform, you agree to comply with these terms, our Student Privacy Policy, Refund &amp; Cancellation Policy, and Fair Usage Policy.
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-y-2 gap-x-6 text-xs text-slate-500 font-medium">
+              <div className="mt-4 sm:mt-6 flex flex-wrap items-center gap-y-1.5 gap-x-3 sm:gap-x-6 text-[11.5px] sm:text-xs text-slate-500 font-medium">
                 <span>Last Updated: <strong className="text-slate-700">{lastUpdated}</strong></span>
-                <span>•</span>
+                <span className="hidden sm:inline">•</span>
                 <span>Scope: <strong className="text-slate-700">All Students, Contributors &amp; Visitors</strong></span>
-                <span>•</span>
+                <span className="hidden sm:inline">•</span>
                 <span>Document Reference: <strong className="text-slate-700">QN-TOS-2026</strong></span>
               </div>
             </header>
 
             {/* Institutional & Academic Notice Card (Minimalist & Authoritative) */}
-            <div className="my-8 rounded-xl border border-slate-200 bg-slate-50/70 p-6">
+            <div className="my-6 sm:my-8 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-6">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-2">
                 <AlertCircle className="h-4 w-4 text-slate-700" />
                 <span>Important Institutional Notice &amp; Academic Scope</span>
@@ -92,10 +92,10 @@ export default function TermsOfUsePage() {
             </div>
 
             {/* Terms Body */}
-            <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
+            <div className="space-y-8 sm:space-y-12 text-slate-700 leading-relaxed text-[14px] sm:text-base">
               {/* Section 1 */}
-              <section id="acceptance" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="acceptance" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. Acceptance of Terms
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -113,8 +113,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 2 */}
-              <section id="educational-purpose" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="educational-purpose" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. Educational Purpose &amp; Platform Nature
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -130,8 +130,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 3 */}
-              <section id="account-eligibility" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="account-eligibility" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Account Eligibility &amp; Email Policy
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -148,8 +148,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 4 */}
-              <section id="permitted-use" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="permitted-use" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. Permitted Student License
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -164,8 +164,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 5 */}
-              <section id="prohibited-conduct" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="prohibited-conduct" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Prohibited Conduct &amp; Scraping Restrictions
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -188,8 +188,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 6 */}
-              <section id="academic-integrity" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="academic-integrity" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   6. Academic Integrity &amp; Honor Codes
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -205,8 +205,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 7 */}
-              <section id="intellectual-property" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="intellectual-property" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   7. Intellectual Property &amp; Attribution
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -223,8 +223,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 8 */}
-              <section id="disclaimers" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="disclaimers" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   8. Accuracy of Content &amp; Disclaimers
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -243,8 +243,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 9 */}
-              <section id="liability" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="liability" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   9. Limitation of Liability
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -255,8 +255,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 10 */}
-              <section id="termination" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="termination" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   10. Account Termination &amp; Suspension
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -273,8 +273,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 11 */}
-              <section id="amendments" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="amendments" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   11. Amendments to Terms
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -285,8 +285,8 @@ export default function TermsOfUsePage() {
               </section>
 
               {/* Section 12 */}
-              <section id="contact" className="scroll-mt-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <section id="contact" className="scroll-mt-36 lg:scroll-mt-6">
+                <h2 className="text-[17px] leading-snug sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   12. Contact &amp; Legal Notices
                 </h2>
                 <div className="mt-4 space-y-3">
@@ -294,18 +294,18 @@ export default function TermsOfUsePage() {
                     For questions regarding these Terms &amp; Conditions, curriculum attribution notices, or intellectual property inquiries, please contact our legal and compliance team:
                   </p>
 
-                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-5 space-y-2">
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-2 break-words">
                     <div className="flex items-center gap-2 font-semibold text-slate-900">
-                      <Mail className="h-4 w-4 text-slate-600" />
+                      <Mail className="h-4 w-4 text-slate-600 shrink-0" />
                       <span>Qoncepto Academic &amp; Legal Charter</span>
                     </div>
                     <p className="text-xs sm:text-sm text-slate-600">
                       Legal / Terms Email:{" "}
-                      <a href={`mailto:${PLATFORM_INFO.emails.terms}`} className="font-semibold text-slate-900 underline hover:text-slate-700">
+                      <a href={`mailto:${PLATFORM_INFO.emails.terms}`} className="font-semibold text-slate-900 underline hover:text-slate-700 break-all">
                         {PLATFORM_INFO.emails.terms}
                       </a>{" "}
                       · Escalations:{" "}
-                      <a href={`mailto:${PLATFORM_INFO.emails.grievance}`} className="font-semibold text-slate-900 underline hover:text-slate-700">
+                      <a href={`mailto:${PLATFORM_INFO.emails.grievance}`} className="font-semibold text-slate-900 underline hover:text-slate-700 break-all">
                         {PLATFORM_INFO.emails.grievance}
                       </a>
                     </p>
@@ -322,7 +322,7 @@ export default function TermsOfUsePage() {
           </article>
 
           {/* Dedicated Legal Footer inside the scrollable document pane */}
-          <div className="max-w-3xl mx-auto pt-10">
+          <div className="max-w-3xl mx-auto pt-4 sm:pt-10">
             <LegalFooter currentDoc="terms" />
           </div>
         </main>

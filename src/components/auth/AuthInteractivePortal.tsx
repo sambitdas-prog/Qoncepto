@@ -101,6 +101,21 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
   ]);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [signInCooldown, setSignInCooldown] = useState(0);
+
+  useEffect(() => {
+    if (signInCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setSignInCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [signInCooldown]);
+
+  const formatCooldown = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  };
   const [formError, setFormError] = useState("");
   const [statusBanner, setStatusBanner] = useState("");
 
@@ -305,9 +320,14 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
           );
           return;
         }
+        if (result.retryAfterSeconds && result.retryAfterSeconds > 0) {
+          setSignInCooldown(result.retryAfterSeconds);
+        }
         setFormError(result.error || "Invalid email or password.");
         return;
       }
+
+      setSignInCooldown(0);
 
       router.push("/app/dashboard");
       router.refresh();
@@ -600,10 +620,14 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         </div>
       )}
 
-      {formError && (
-        <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-semibold flex items-center gap-2">
+      {(formError || (isSignIn && signInCooldown > 0)) && (
+        <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-semibold flex items-center gap-2 tabular-nums">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{formError}</span>
+          <span>
+            {isSignIn && signInCooldown > 0
+              ? `Too many failed sign-in attempts. Please wait ${formatCooldown(signInCooldown)} before trying again.`
+              : formError}
+          </span>
         </div>
       )}
 
@@ -751,14 +775,16 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         <div className="pt-2">
           <button
             type="submit"
-            disabled={isSubmitting}
-            className="w-full py-3.5 px-6 rounded-full bg-[#5B4DFF] hover:bg-[#402ae6] text-white font-bold text-xs sm:text-sm shadow-[0_10px_25px_rgba(91,77,255,0.32)] hover:shadow-[0_14px_30px_rgba(91,77,255,0.42)] transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-60"
+            disabled={isSubmitting || (isSignIn && signInCooldown > 0)}
+            className="w-full py-3.5 px-6 rounded-full bg-[#5B4DFF] hover:bg-[#402ae6] text-white font-bold text-xs sm:text-sm shadow-[0_10px_25px_rgba(91,77,255,0.32)] hover:shadow-[0_14px_30px_rgba(91,77,255,0.42)] transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed tabular-nums"
           >
             {isSubmitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>{isSignIn ? "Signing in..." : "Creating account..."}</span>
               </>
+            ) : isSignIn && signInCooldown > 0 ? (
+              `Try again in ${formatCooldown(signInCooldown)}`
             ) : isSignIn ? (
               "Sign In"
             ) : (

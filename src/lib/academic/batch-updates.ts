@@ -4,6 +4,8 @@ import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export interface StudentBatchUpdatesResult {
   hasPurchasedBatch: boolean;
+  /** True only when the student has an active Semester Batch or Year Combo covering this semester */
+  hasSemesterBatch: boolean;
   purchasedSubjectIds: string[];
   updates: SubjectUpdateItem[];
 }
@@ -73,13 +75,23 @@ export async function getStudentBatchUpdates(
   subjects: CurriculumSubject[]
 ): Promise<StudentBatchUpdatesResult> {
   if (!userId || subjects.length === 0) {
-    return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+    return {
+      hasPurchasedBatch: false,
+      hasSemesterBatch: false,
+      purchasedSubjectIds: [],
+      updates: [],
+    };
   }
 
   try {
     const admin = createAdminSupabaseClient();
     if (!admin) {
-      return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+      return {
+        hasPurchasedBatch: false,
+        hasSemesterBatch: false,
+        purchasedSubjectIds: [],
+        updates: [],
+      };
     }
     const nowMs = Date.now();
 
@@ -91,7 +103,12 @@ export async function getStudentBatchUpdates(
       .eq("status", "active");
 
     if (entError || !entitlementRows || entitlementRows.length === 0) {
-      return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+      return {
+        hasPurchasedBatch: false,
+        hasSemesterBatch: false,
+        purchasedSubjectIds: [],
+        updates: [],
+      };
     }
 
     const activeEntitlements = (entitlementRows as EntitlementRow[]).filter((row) => {
@@ -101,7 +118,12 @@ export async function getStudentBatchUpdates(
     });
 
     if (activeEntitlements.length === 0) {
-      return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+      return {
+        hasPurchasedBatch: false,
+        hasSemesterBatch: false,
+        purchasedSubjectIds: [],
+        updates: [],
+      };
     }
 
     // Determine which of the student's current semester subjects are covered by purchased batches
@@ -123,7 +145,12 @@ export async function getStudentBatchUpdates(
       : subjects.filter((s) => directSubjectSet.has(s.id));
 
     if (purchasedSubjects.length === 0) {
-      return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+      return {
+        hasPurchasedBatch: false,
+        hasSemesterBatch: false,
+        purchasedSubjectIds: [],
+        updates: [],
+      };
     }
 
     const purchasedSubjectIds = purchasedSubjects.map((s) => s.id);
@@ -157,6 +184,7 @@ export async function getStudentBatchUpdates(
       }
       return {
         hasPurchasedBatch: true,
+        hasSemesterBatch,
         purchasedSubjectIds,
         updates: mapped,
       };
@@ -236,10 +264,16 @@ export async function getStudentBatchUpdates(
 
     return {
       hasPurchasedBatch: true,
+      hasSemesterBatch,
       purchasedSubjectIds,
       updates: derived.slice(0, 8),
     };
   } catch {
-    return { hasPurchasedBatch: false, purchasedSubjectIds: [], updates: [] };
+    return {
+      hasPurchasedBatch: false,
+      hasSemesterBatch: false,
+      purchasedSubjectIds: [],
+      updates: [],
+    };
   }
 }

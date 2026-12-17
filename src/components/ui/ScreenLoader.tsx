@@ -144,7 +144,7 @@ export function ScreenLoader({
       >
         <p
           key={messageIndex}
-          className="animate-loader-pop text-sm sm:text-[15px] font-semibold tracking-tight text-[#434863] text-center"
+          className="animate-loader-pop text-sm sm:text-[15px] font-semibold tracking-tight text-[#434863] dark:text-slate-300 text-center"
         >
           {activeMessage}
         </p>

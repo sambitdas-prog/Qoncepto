@@ -205,14 +205,11 @@ function ChapterCardBody({
 
   return (
     <div style={colorVars} className="relative h-full">
-      {/* Diffused Backside Aura Light (matches this chapter's color bar) */}
+      {/* Diffused Backside Aura Light (matches this chapter's color bar; dark-shaded in Dark Mode) */}
       <span
         aria-hidden
-        style={{
-          background:
-            "radial-gradient(circle at 82% 50%, var(--chapter-aura), var(--chapter-hover-bg) 56%, transparent 78%)",
-        }}
-        className={`pointer-events-none absolute -inset-1.5 z-0 rounded-[22px] blur-lg transform-gpu transition-all duration-300 ease-out motion-reduce:hidden ${
+        style={{ "--aura-origin": "82% 50%" } as CSSProperties}
+        className={`qoncepto-card-aura pointer-events-none absolute -inset-1.5 z-0 rounded-[22px] blur-lg transform-gpu transition-all duration-300 ease-out motion-reduce:hidden ${
           pending
             ? "opacity-35 scale-100"
             : "opacity-0 scale-95 group-hover:opacity-50 group-hover:scale-[1.02] group-active:opacity-35 group-active:scale-100"
@@ -232,24 +229,24 @@ function ChapterCardBody({
           <div>
             {/* Top Icon + Subtle Completion Status */}
             <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-              <span className="chapter-card-icon inline-flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-[9px] sm:rounded-[10px] bg-slate-100/80 text-slate-700 transition-all duration-200 group-hover:scale-105">
+              <span className="chapter-card-icon inline-flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-[9px] sm:rounded-[10px] bg-slate-100/80 dark:bg-white/[0.07] text-slate-700 dark:text-slate-300 transition-all duration-200 group-hover:scale-105">
                 <ChapterIcon title={chapter.title} index={chapterIndex} />
               </span>
 
               {isVideosMode ? (
                 videosCount > 0 ? (
-                  <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-amber-200/70 bg-amber-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-amber-800">
+                  <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-amber-200/70 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                     <PlayCircle className="h-2.5 w-2.5" />
                     Ready
                   </span>
                 ) : (
-                  <span className="inline-flex items-center rounded-full border border-slate-200/70 bg-slate-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span className="inline-flex items-center rounded-full border border-slate-200/70 dark:border-white/10 bg-slate-50 dark:bg-white/[0.05] px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Soon
                   </span>
                 )
               ) : (
                 isCompleted && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                     Done
                   </span>
                 )
@@ -257,14 +254,14 @@ function ChapterCardBody({
             </div>
 
             {/* Chapter Title */}
-            <h2 className="chapter-card-title mt-2 mb-2 sm:mt-3 sm:mb-2.5 line-clamp-2 text-[12px] sm:text-[14px] font-bold leading-snug tracking-tight text-[#171B2A] transition-colors duration-200">
+            <h2 className="chapter-card-title mt-2 mb-2 sm:mt-3 sm:mb-2.5 line-clamp-2 text-[12px] sm:text-[14px] font-bold leading-snug tracking-tight text-[#171B2A] dark:text-slate-100 transition-colors duration-200">
               {chapter.title}
             </h2>
           </div>
 
           {/* Footer Metadata & Action */}
-          <div className="flex items-center justify-between gap-1 border-t border-slate-200/70 pt-2 sm:pt-2.5 text-[10px] sm:text-[11px] transition-colors duration-200">
-            <span className="font-medium text-[#64748B] truncate transition-colors">
+          <div className="flex items-center justify-between gap-1 border-t border-slate-200/70 dark:border-white/[0.07] pt-2 sm:pt-2.5 text-[10px] sm:text-[11px] transition-colors duration-200">
+            <span className="font-medium text-[#64748B] dark:text-slate-400 truncate transition-colors">
               {isVideosMode ? (
                 <>
                   {videosCount}{" "}
@@ -280,7 +277,7 @@ function ChapterCardBody({
               )}
             </span>
 
-            <span className="chapter-card-open inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#64748B] shrink-0 transition-colors duration-200">
+            <span className="chapter-card-open inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#64748B] dark:text-slate-400 shrink-0 transition-colors duration-200">
               <span>{isVideosMode ? "Watch" : "Open"}</span>
               <ArrowRight className="h-2.5 w-2.5 sm:h-3 sm:w-3 transition-transform duration-200 group-hover:translate-x-0.5" />
             </span>
@@ -296,14 +293,14 @@ function ChapterCardBody({
           />
 
           {/* Top Darker Cap with Crisp Chapter Number */}
-          <div className="flex h-8 sm:h-11 items-center justify-center bg-[var(--chapter-cap)] transition-opacity duration-200 group-active:opacity-90">
-            <span className="font-mono text-[10.5px] sm:text-xs font-extrabold tracking-tight text-white tabular-nums">
+          <div className="chapter-strip-cap flex h-8 sm:h-11 items-center justify-center bg-[var(--chapter-cap)] transition-opacity duration-200 group-active:opacity-90">
+            <span className="font-mono text-[10.5px] sm:text-xs font-extrabold tracking-tight text-white dark:text-slate-100 tabular-nums">
               {paddedNumber}
             </span>
           </div>
 
           {/* Companion Lower Color Strip */}
-          <div className="flex flex-1 items-end justify-center border-t border-white/15 bg-[var(--chapter-bar)] pb-2.5 transition-opacity duration-200 group-active:opacity-90">
+          <div className="chapter-strip-bar flex flex-1 items-end justify-center border-t border-white/15 dark:border-white/10 bg-[var(--chapter-bar)] pb-2.5 transition-opacity duration-200 group-active:opacity-90">
             {isCompleted && (
               <span
                 title="Chapter completed"
@@ -333,10 +330,10 @@ export function ChaptersGridClient({
     <div className="relative w-full pb-4">
       {/* Minimal Header: Subject Code + Heading */}
       <div className="mb-4">
-        <span className="inline-block font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-700">
+        <span className="inline-block font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
           {subjectCode}
         </span>
-        <h1 className="mt-0.5 text-xl sm:text-[22px] font-extrabold tracking-[-0.025em] text-[#171B2A]">
+        <h1 className="mt-0.5 text-xl sm:text-[22px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
           {isVideosMode
             ? `${subjectName} Video Lectures`
             : `${subjectName} Chapters`}
@@ -346,7 +343,9 @@ export function ChaptersGridClient({
       {/* Container-Responsive Grid: 2-per-row on Phones, Auto-Fill on >= sm */}
       <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(215px,1fr))] auto-rows-fr gap-2.5 sm:gap-4">
         {chapters.map((chapter, index) => {
-          const isCompleted = progress.completedUnits.includes(chapter.unit_number);
+          const isCompleted = isVideosMode
+            ? progress.completedVideoUnits.includes(chapter.unit_number)
+            : progress.completedNoteUnits.includes(chapter.unit_number);
           const cardHref = isVideosMode
             ? `/app/subjects/${subjectId}/videos/${chapter.unit_number}`
             : `/app/subjects/${subjectId}/notes/${chapter.unit_number}`;
@@ -355,7 +354,7 @@ export function ChaptersGridClient({
             <Link
               key={chapter.id}
               href={cardHref}
-              className="group block h-full rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC]"
+              className="group block h-full rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC] dark:focus-visible:ring-offset-[#11151C]"
             >
               <ChapterCardBody
                 chapter={chapter}

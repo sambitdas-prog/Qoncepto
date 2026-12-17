@@ -1,6 +1,7 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { createClient } from "@supabase/supabase-js";
+import { cookies, headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { completeOnboarding } from "@/app/onboarding/actions";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
@@ -11,7 +12,20 @@ import {
   escapeHtml,
 } from "@/lib/security/crypto-edge";
 import {
+  RECOVERY_FLOW_COOKIE_NAME,
+  isSupabaseSessionCookieName,
+} from "@/lib/security/device-session";
+import {
+  checkAuthRateLimit,
+  clearAuthRateLimit,
+  formatCooldownDuration,
+  getRateLimitCookieName,
+  recordFailedAuthAttempt,
+} from "@/lib/security/rate-limit";
+import {
   applyFeedbackCooldownCookie,
+  clearDeviceSessionCookie,
+  clearRecoveryGrantCookie,
   createSignedCooldownToken,
   verifySignedCooldownActive,
 } from "@/lib/security/session-lock";
@@ -324,6 +338,368 @@ export async function submitStudentFeedback(input: {
       success: false,
       error: "Unable to send feedback right now.",
       fallbackMailto,
+    };
+  }
+}
+
+async function isStudioAdminAccount(userId: string): Promise<boolean> {
+  const admin = createAdminSupabaseClient();
+  if (!admin) return false;
+  const { data } = await admin
+    .from("studio_admins")
+    .select("user_id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  return Boolean(data?.user_id);
+}
+
+async function verifyCurrentUserPassword(
+  user: { id: string; email: string; verifiedPhone: string | null },
+  password: string
+): Promise<{ ok: boolean; error?: string }> {
+  const trimmed = password.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Please enter your account password." };
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const publicKey =
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  if (!supabaseUrl || !publicKey) {
+    return {
+      ok: false,
+      error: "Authentication service is temporarily unavailable.",
+    };
+  }
+
+  // Stateless client (`persistSession: false`) verifies credentials without
+  // rotating or overwriting the student's active browser/device session cookies.
+  const verifier = createClient(supabaseUrl, publicKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+
+  if (user.email) {
+    const { data, error } = await verifier.auth.signInWithPassword({
+      email: user.email,
+      password,
+    });
+    if (data?.session) {
+      await verifier.auth.signOut({ scope: "local" }).catch(() => {});
+    }
+    if (error || !data?.user || data.user.id !== user.id) {
+      return { ok: false, error: "Incorrect password." };
+    }
+    return { ok: true };
+  }
+
+  if (user.verifiedPhone) {
+    const { data, error } = await verifier.auth.signInWithPassword({
+      phone: user.verifiedPhone,
+      password,
+    });
+    if (data?.session) {
+      await verifier.auth.signOut({ scope: "local" }).catch(() => {});
+    }
+    if (error || !data?.user || data.user.id !== user.id) {
+      return { ok: false, error: "Incorrect password." };
+    }
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    error:
+      "Password verification requires a verified email or phone credential.",
+  };
+}
+
+/**
+ * Step 1 of permanent account deletion: verifies the authenticated student's
+ * current password with 5-attempt / 5-minute cooldown protection and admin guard.
+ */
+export async function verifyStudentPasswordForDeleteAction(
+  password: string
+): Promise<{
+  success: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return {
+      success: false,
+      error: "Your session expired. Please sign in again.",
+    };
+  }
+
+  if (await isStudioAdminAccount(user.id)) {
+    return {
+      success: false,
+      error:
+        "Studio admin accounts cannot be self-deleted. Revoke admin access first.",
+    };
+  }
+
+  const [cookieStore, reqHeaders] = await Promise.all([cookies(), headers()]);
+  const rlCookieName = getRateLimitCookieName("delete");
+  const rlCookieVal = cookieStore.get(rlCookieName)?.value ?? null;
+
+  const limitStatus = await checkAuthRateLimit({
+    scope: "delete",
+    identifier: user.id,
+    cookieValue: rlCookieVal,
+    requestHeaders: reqHeaders,
+  });
+  if (limitStatus.blocked) {
+    return {
+      success: false,
+      retryAfterSeconds: limitStatus.retryAfterSeconds,
+      error: `Too many wrong password attempts. Try again in ${formatCooldownDuration(limitStatus.retryAfterSeconds)}.`,
+    };
+  }
+
+  const verified = await verifyCurrentUserPassword(user, password);
+  if (!verified.ok) {
+    const afterFail = await recordFailedAuthAttempt({
+      scope: "delete",
+      identifier: user.id,
+      cookieValue: rlCookieVal,
+      cookiesApi: cookieStore,
+      requestHeaders: reqHeaders,
+    });
+    if (afterFail.blocked) {
+      return {
+        success: false,
+        retryAfterSeconds: afterFail.retryAfterSeconds,
+        error: `Too many wrong password attempts. Please wait ${formatCooldownDuration(afterFail.retryAfterSeconds)}.`,
+      };
+    }
+    const suffix =
+      afterFail.attemptsRemaining <= 2
+        ? ` (${afterFail.attemptsRemaining} ${afterFail.attemptsRemaining === 1 ? "attempt" : "attempts"} left)`
+        : "";
+    return {
+      success: false,
+      error: `${verified.error || "Incorrect password."}${suffix}`,
+    };
+  }
+
+  await clearAuthRateLimit({
+    scope: "delete",
+    identifier: user.id,
+    cookiesApi: cookieStore,
+    requestHeaders: reqHeaders,
+  });
+
+  return { success: true };
+}
+
+/**
+ * Step 2 of permanent account deletion: re-verifies the student's password,
+ * permanently deletes their auth account, active sessions, and uploaded avatar
+ * while preserving `public.student_profiles` (marked deleted) and
+ * `public.video_watch_logs` for faculty watch-hour accounting.
+ */
+export async function deleteStudentAccountAction(password: string): Promise<{
+  success: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return {
+      success: false,
+      error: "Your session expired. Please sign in again.",
+    };
+  }
+
+  if (await isStudioAdminAccount(user.id)) {
+    return {
+      success: false,
+      error:
+        "Studio admin accounts cannot be self-deleted. Revoke admin access first.",
+    };
+  }
+
+  const [cookieStore, reqHeaders] = await Promise.all([cookies(), headers()]);
+  const rlCookieName = getRateLimitCookieName("delete");
+  const rlCookieVal = cookieStore.get(rlCookieName)?.value ?? null;
+
+  const limitStatus = await checkAuthRateLimit({
+    scope: "delete",
+    identifier: user.id,
+    cookieValue: rlCookieVal,
+    requestHeaders: reqHeaders,
+  });
+  if (limitStatus.blocked) {
+    return {
+      success: false,
+      retryAfterSeconds: limitStatus.retryAfterSeconds,
+      error: `Too many wrong password attempts. Try again in ${formatCooldownDuration(limitStatus.retryAfterSeconds)}.`,
+    };
+  }
+
+  const verified = await verifyCurrentUserPassword(user, password);
+  if (!verified.ok) {
+    const afterFail = await recordFailedAuthAttempt({
+      scope: "delete",
+      identifier: user.id,
+      cookieValue: rlCookieVal,
+      cookiesApi: cookieStore,
+      requestHeaders: reqHeaders,
+    });
+    return {
+      success: false,
+      retryAfterSeconds: afterFail.blocked
+        ? afterFail.retryAfterSeconds
+        : undefined,
+      error: afterFail.blocked
+        ? `Too many wrong password attempts. Please wait ${formatCooldownDuration(afterFail.retryAfterSeconds)}.`
+        : verified.error || "Incorrect password.",
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+  if (!admin) {
+    return {
+      success: false,
+      error:
+        "Account deletion is temporarily unavailable. Please contact support.",
+    };
+  }
+
+  try {
+    // 1. Purge uploaded avatar files in Storage (`avatars/<user.id>/*`)
+    const { data: avatarFiles } = await admin.storage
+      .from("avatars")
+      .list(user.id)
+      .catch(() => ({ data: null }));
+
+    const pathsToRemove = new Set<string>([
+      `${user.id}/avatar.webp`,
+      `${user.id}/avatar.jpg`,
+      `${user.id}/avatar.png`,
+    ]);
+    for (const file of avatarFiles ?? []) {
+      if (file.name) {
+        pathsToRemove.add(`${user.id}/${file.name}`);
+      }
+    }
+    await admin.storage
+      .from("avatars")
+      .remove(Array.from(pathsToRemove))
+      .catch(() => {});
+
+    // 2. Preserve `public.student_profiles` for 30 days (marked deleted + purge_after)
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const purgeAfterIso = new Date(
+      nowMs + 30 * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    const { data: updatedRows, error: archiveUpdateError } = await admin
+      .from("student_profiles")
+      .update({
+        account_status: "deleted",
+        deleted_at: nowIso,
+        purge_after: purgeAfterIso,
+        updated_at: nowIso,
+      })
+      .eq("user_id", user.id)
+      .select("user_id");
+
+    if (archiveUpdateError) {
+      console.error(
+        "[Qoncepto Account Delete] Failed to archive student_profiles:",
+        archiveUpdateError.message
+      );
+      return {
+        success: false,
+        error:
+          "Could not archive account deletion record. Please ensure the latest database migration is applied.",
+      };
+    }
+
+    if (!updatedRows || updatedRows.length === 0) {
+      const { error: archiveInsertError } = await admin
+        .from("student_profiles")
+        .insert({
+          user_id: user.id,
+          full_name: user.fullName || null,
+          email: user.email || null,
+          phone: user.phone || null,
+          account_status: "deleted",
+          deleted_at: nowIso,
+          purge_after: purgeAfterIso,
+          updated_at: nowIso,
+        });
+
+      if (archiveInsertError) {
+        console.error(
+          "[Qoncepto Account Delete] Failed to insert archived student_profiles row:",
+          archiveInsertError.message
+        );
+        return {
+          success: false,
+          error:
+            "Could not archive account deletion record. Please try again later.",
+        };
+      }
+    }
+
+    // 3. Remove ephemeral onboarding flag row (`public.profiles`) without touching
+    //    `student_profiles` or `video_watch_logs` (faculty watch-hour telemetry)
+    await admin.from("profiles").delete().eq("user_id", user.id);
+
+    // 4. Permanently erase the user from `auth.users` (revokes login, sessions,
+    //    and active entitlements; `video_watch_logs` & `student_profiles` remain intact)
+    const { error: deleteUserError } = await admin.auth.admin.deleteUser(
+      user.id
+    );
+    if (deleteUserError) {
+      return {
+        success: false,
+        error:
+          deleteUserError.message ||
+          "Could not permanently delete your account. Please try again.",
+      };
+    }
+
+    // 5. Best-effort sweep of any other deleted profiles older than 30 days
+    await admin
+      .rpc("purge_expired_deleted_student_profiles")
+      .then(() => undefined, () => undefined);
+
+    // 5. Wipe all HttpOnly session, rate-limit & device-lock cookies
+    await clearAuthRateLimit({
+      scope: "delete",
+      identifier: user.id,
+      cookiesApi: cookieStore,
+      requestHeaders: reqHeaders,
+    });
+    clearDeviceSessionCookie(cookieStore);
+    clearRecoveryGrantCookie(cookieStore);
+    cookieStore.delete(RECOVERY_FLOW_COOKIE_NAME);
+    cookieStore.delete(FEEDBACK_COOLDOWN_COOKIE);
+    for (const c of cookieStore.getAll()) {
+      if (isSupabaseSessionCookieName(c.name)) {
+        cookieStore.delete(c.name);
+      }
+    }
+
+    return { success: true };
+  } catch (err) {
+    console.error(
+      "[Qoncepto Account Delete] Failed to delete student account:",
+      err instanceof Error ? err.message : err
+    );
+    return {
+      success: false,
+      error: "Something went wrong while deleting your account.",
     };
   }
 }

@@ -18,6 +18,7 @@ import { updateStudentAvatar } from "@/app/app/profile-actions";
 import { performStudentSignOut } from "@/lib/auth/client-signout";
 import { useOverallProgress } from "@/lib/academic/progress-store";
 import { processAndUploadAvatar } from "@/lib/profile/avatar-upload";
+import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
 import { useStudentProfile } from "./StudentProfileContext";
 
 export function ProfileMainView() {
@@ -49,6 +50,9 @@ export function ProfileMainView() {
       .join("")
       .slice(0, 2)
       .toUpperCase() || "S";
+  const avatarColorClass = getStudentAvatarColorClass(
+    student.id || student.email || studentName
+  );
 
   const courseLabel = academic.course.short_name || academic.course.name;
   const deptLabel = academic.department.short_name || academic.department.name;
@@ -91,11 +95,13 @@ export function ProfileMainView() {
       {/* ============================================================== */}
       <section className="relative overflow-hidden rounded-3xl bg-white p-6 border border-slate-100/90 shadow-[0_4px_25px_-4px_rgba(23,27,42,0.05)] text-center flex flex-col items-center">
         {/* Subtle warm ambient glow behind avatar */}
-        <div className="pointer-events-none absolute -top-10 right-1/2 translate-x-1/2 w-40 h-40 rounded-full bg-gradient-to-b from-amber-200/25 via-orange-100/15 to-transparent blur-2xl" />
+        <div className="pointer-events-none absolute -top-10 right-1/2 translate-x-1/2 w-40 h-40 rounded-full bg-gradient-to-b from-amber-200/25 via-orange-100/15 to-transparent dark:from-[#5B4DFF]/15 dark:via-indigo-500/5 blur-2xl" />
 
         {/* Circular Avatar */}
         <div className="relative z-10 shrink-0">
-          <div className="w-20 h-20 rounded-full overflow-hidden bg-gradient-to-br from-[#5B4DFF] via-indigo-600 to-[#3d2db8] text-white flex items-center justify-center text-xl font-extrabold shadow-sm ring-4 ring-slate-100/80">
+          <div
+            className={`w-20 h-20 rounded-full overflow-hidden ${avatarColorClass} flex items-center justify-center text-xl font-extrabold shadow-sm ring-4 ring-slate-100/80 dark:ring-white/10`}
+          >
             {avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -155,11 +161,11 @@ export function ProfileMainView() {
           </span>
         </div>
 
-        {/* Edit Profile Pill Action Button (Matching Reference Image with Soft Popup Animation) */}
+        {/* Edit Profile Pill Action Button */}
         <button
           type="button"
           onClick={() => setCurrentView("edit-profile")}
-          className="relative z-10 mt-4 px-6 py-2 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-sm inline-flex items-center gap-2 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.04] hover:shadow-md active:scale-95 cursor-pointer"
+          className="relative z-10 mt-4 px-6 py-2 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 dark:bg-none dark:bg-[#1E2736] dark:hover:bg-[#273347] dark:border dark:border-white/12 text-white dark:text-slate-100 font-bold text-xs shadow-sm inline-flex items-center gap-2 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.04] hover:shadow-md active:scale-95 cursor-pointer"
         >
           <Pencil className="h-3.5 w-3.5" />
           <span>Edit Profile</span>
@@ -185,7 +191,8 @@ export function ProfileMainView() {
                 Subject Progression
               </span>
               <span className="text-[10px] text-slate-400 font-medium block truncate leading-tight mt-0.5">
-                {overall.completedUnits} of {overall.totalUnits} units completed
+                {overall.completedUnits} of {overall.totalUnits}{" "}
+                {overall.isBatchProgress ? "items" : "notes"} completed
               </span>
             </div>
           </div>
@@ -318,7 +325,7 @@ export function ProfileMainView() {
           type="button"
           disabled={signingOut}
           onClick={() => void handleSignOut()}
-          className="w-full py-2.5 px-4 rounded-2xl bg-white border border-rose-100/90 hover:border-rose-200 hover:bg-rose-50/80 text-rose-600 text-xs font-bold transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.01] hover:shadow-sm active:scale-95 shadow-[0_2px_8px_rgba(0,0,0,0.02)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+          className="w-full py-2.5 px-4 rounded-2xl bg-white dark:bg-rose-500/10 border border-rose-100/90 dark:border-rose-500/25 hover:border-rose-200 dark:hover:border-rose-500/40 hover:bg-rose-50/80 dark:hover:bg-rose-500/18 text-rose-600 dark:text-rose-300 text-xs font-bold transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.01] hover:shadow-sm active:scale-95 shadow-[0_2px_8px_rgba(0,0,0,0.02)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
         >
           {signingOut ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

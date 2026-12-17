@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowRight,
   BookOpen,
+  CheckCircle2,
   Clock,
   GraduationCap,
   Play,
@@ -12,8 +13,35 @@ import {
   Video,
 } from "lucide-react";
 import type { NoteUnit, Topic } from "@/components/notes/UnitSection";
+import {
+  useIsBatchProgress,
+  useResourceCompleted,
+} from "@/lib/academic/progress-store";
 import { getChapterAccentPalette } from "@/lib/notes/chapter-colors";
-import { FloatingNavMenu } from "@/components/notes/FloatingNavMenu";
+import { useAppTheme } from "@/components/theme/AppThemeProvider";
+
+function VideoTopicCompletedBadge({
+  topicId,
+  compact = false,
+}: {
+  topicId: string;
+  compact?: boolean;
+}) {
+  const isBatch = useIsBatchProgress();
+  const isDone = useResourceCompleted("video", topicId);
+  if (!isBatch || !isDone) return null;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/12 dark:bg-emerald-500/18 border border-emerald-500/30 font-semibold text-emerald-700 dark:text-emerald-300 ${
+        compact ? "px-1.5 py-0.5 text-[9.5px]" : "px-2 py-0.5 text-[10px]"
+      }`}
+    >
+      <CheckCircle2 className={compact ? "h-2.5 w-2.5" : "h-3 w-3"} />
+      <span>Completed</span>
+    </span>
+  );
+}
 
 type ChapterVideoPlaylistClientProps = {
   subjectId: string;
@@ -58,6 +86,8 @@ export function ChapterVideoPlaylistClient({
   topics,
   defaultTeacherName,
 }: ChapterVideoPlaylistClientProps) {
+  const { resolvedTheme } = useAppTheme();
+  const isDark = resolvedTheme === "dark";
   const paddedUnitNumber = String(unit.unit_number).padStart(2, "0");
   const palette = getChapterAccentPalette(unitIndex, unit.unit_number, subjectId);
 
@@ -96,8 +126,6 @@ export function ChapterVideoPlaylistClient({
 
   return (
     <>
-      <FloatingNavMenu subjectId={subjectId} />
-
       {/* =================================================================== */}
       {/* MOBILE (< 768px): YouTube-Inspired Compact Playlist Layout          */}
       {/* =================================================================== */}
@@ -105,7 +133,9 @@ export function ChapterVideoPlaylistClient({
         {/* Top Ambient Chapter Header */}
         <div
           style={{
-            background: `linear-gradient(180deg, ${palette.hoverBgHex} 0%, rgba(248, 250, 252, 0.55) 68%, transparent 100%)`,
+            background: isDark
+              ? `linear-gradient(180deg, rgb(${palette.glowRgb} / 0.14) 0%, rgba(17, 21, 28, 0.65) 68%, transparent 100%)`
+              : `linear-gradient(180deg, ${palette.hoverBgHex} 0%, rgba(248, 250, 252, 0.55) 68%, transparent 100%)`,
           }}
           className="px-4 pt-4 pb-5"
         >
@@ -159,12 +189,12 @@ export function ChapterVideoPlaylistClient({
 
           {/* Chapter Title & Faculty Meta */}
           <div className="mt-3.5">
-            <h1 className="text-[20px] font-extrabold tracking-tight text-slate-900 leading-snug">
+            <h1 className="text-[20px] font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-snug">
               {unit.title}
             </h1>
 
-            <div className="mt-1.5 flex items-center gap-2 text-xs font-medium text-slate-700">
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white">
+            <div className="mt-1.5 flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 dark:bg-[#1E2736] text-white">
                 <GraduationCap className="h-3 w-3" />
               </span>
               <span className="truncate">
@@ -172,26 +202,26 @@ export function ChapterVideoPlaylistClient({
               </span>
             </div>
 
-            <div className="mt-1.5 flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11.5px] text-slate-500 tabular-nums">
+            <div className="mt-1.5 flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
               <span>
                 {readyTopics.length} of {topics.length}{" "}
                 {topics.length === 1 ? "lecture" : "lectures"} ready
               </span>
               {runtimeLabel && (
                 <>
-                  <span className="text-slate-300">·</span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
                   <span>{runtimeLabel}</span>
                 </>
               )}
-              <span className="text-slate-300">·</span>
-              <span className="font-mono text-[11px] text-slate-600">
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
                 Unit {paddedUnitNumber}
               </span>
             </div>
 
             {/* Slim Readiness Bar */}
             {topics.length > 0 && (
-              <div className="mt-2.5 h-1 w-full rounded-full bg-slate-200/80 overflow-hidden">
+              <div className="mt-2.5 h-1 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
                 <div
                   style={{ width: `${readyPercent}%` }}
                   className="h-full rounded-full bg-gradient-to-r from-[#F59E0B] to-[#FACC15]"
@@ -202,7 +232,7 @@ export function ChapterVideoPlaylistClient({
             {/* Compact Expandable Syllabus Description */}
             <div className="mt-2.5">
               <p
-                className={`text-xs leading-relaxed text-slate-600 ${
+                className={`text-xs leading-relaxed text-slate-600 dark:text-slate-400 ${
                   mobileDescExpanded ? "" : "line-clamp-2"
                 }`}
               >
@@ -212,7 +242,7 @@ export function ChapterVideoPlaylistClient({
                 <button
                   type="button"
                   onClick={() => setMobileDescExpanded((v) => !v)}
-                  className="mt-0.5 text-[11px] font-semibold text-slate-800 cursor-pointer"
+                  className="mt-0.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
                 >
                   {mobileDescExpanded ? "Show less" : "...more"}
                 </button>
@@ -224,13 +254,13 @@ export function ChapterVideoPlaylistClient({
               {firstPlayableTopic ? (
                 <Link
                   href={`/app/subjects/${subjectId}/videos/${unit.unit_number}/${firstPlayableTopic.id}`}
-                  className="flex-1 h-10 rounded-full bg-slate-950 active:bg-slate-800 px-5 inline-flex items-center justify-center gap-2 text-xs font-bold text-[#FEF08A] shadow-[0_8px_20px_-8px_rgba(15,23,42,0.45)] transition-transform active:scale-[0.98]"
+                  className="flex-1 h-10 rounded-full bg-slate-950 dark:bg-[#FACC15] active:bg-slate-800 dark:active:bg-[#FDE047] px-5 inline-flex items-center justify-center gap-2 text-xs font-bold text-[#FEF08A] dark:text-slate-950 shadow-[0_8px_20px_-8px_rgba(15,23,42,0.45)] transition-transform active:scale-[0.98]"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   <span>Watch Lecture</span>
                 </Link>
               ) : (
-                <span className="flex-1 h-10 rounded-full bg-slate-100 border border-slate-200/85 px-5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-400">
+                <span className="flex-1 h-10 rounded-full bg-slate-100 dark:bg-[#161C26] border border-slate-200/85 dark:border-white/10 px-5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-400 dark:text-slate-500">
                   <Clock className="h-3.5 w-3.5" />
                   <span>Coming Soon</span>
                 </span>
@@ -239,9 +269,9 @@ export function ChapterVideoPlaylistClient({
               <Link
                 href={chapterNotesHref}
                 aria-label="Open chapter notes"
-                className="h-10 px-4 rounded-full bg-white active:bg-slate-50 border border-slate-200/90 text-slate-800 shadow-2xs inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 transition-colors"
+                className="h-10 px-4 rounded-full bg-white dark:bg-[#161C26] active:bg-slate-50 dark:active:bg-[#1E2636] border border-slate-200/90 dark:border-white/12 text-slate-800 dark:text-slate-100 shadow-2xs inline-flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 transition-colors"
               >
-                <BookOpen className="h-3.5 w-3.5 text-slate-600" />
+                <BookOpen className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
                 <span>Notes</span>
               </Link>
             </div>
@@ -251,22 +281,22 @@ export function ChapterVideoPlaylistClient({
         {/* Horizontal Lecture Rows */}
         <section
           aria-label="Chapter video lectures"
-          className="px-4 border-t border-slate-200/70"
+          className="px-4 border-t border-slate-200/70 dark:border-white/[0.08]"
         >
           {topics.length === 0 ? (
-            <div className="my-6 rounded-2xl border border-dashed border-slate-300 bg-white py-12 px-5 text-center">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+            <div className="my-6 rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#11151C] py-12 px-5 text-center">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.08] text-slate-500 dark:text-slate-400">
                 <Video className="h-4 w-4" />
               </div>
-              <h3 className="mt-3 text-sm font-bold text-slate-900">
+              <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">
                 No topics listed yet
               </h3>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 Video lectures for this chapter will appear here once published.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 dark:divide-white/[0.07]">
               {topics.map((topic) => {
                 const hasVideo = Boolean(topic.has_video);
                 const durationBadge = formatDurationBadge(
@@ -282,7 +312,7 @@ export function ChapterVideoPlaylistClient({
                   <Link
                     key={topic.id}
                     href={watchHref}
-                    className="flex items-start gap-3 py-3 active:bg-slate-50/90 transition-colors"
+                    className="flex items-start gap-3 py-3 active:bg-slate-50/90 dark:active:bg-white/[0.04] transition-colors"
                   >
                     {/* Compact 16:9 Left Thumbnail */}
                     <div className="relative w-[144px] aspect-video rounded-xl overflow-hidden shrink-0 bg-slate-950 ring-1 ring-slate-900/10">
@@ -349,19 +379,24 @@ export function ChapterVideoPlaylistClient({
 
                     {/* Right Lecture Title & Meta */}
                     <div className="flex-1 min-w-0 pt-0.5">
-                      <h2 className="text-[13.5px] font-semibold text-slate-900 leading-snug line-clamp-2">
+                      <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
                         {topic.video_title || topic.title}
                       </h2>
-                      <p className="mt-1 text-[11px] text-slate-500 truncate">
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                         Topic {topic.topic_number} · {teacher}
                       </p>
-                      <p
-                        className={`mt-0.5 text-[10.5px] font-medium ${
-                          hasVideo ? "text-amber-700" : "text-slate-400"
-                        }`}
-                      >
-                        {hasVideo ? "Ready to watch" : "Coming soon"}
-                      </p>
+                      <div className="mt-0.5 flex items-center gap-2">
+                        <p
+                          className={`text-[10.5px] font-medium ${
+                            hasVideo ? "text-amber-700 dark:text-amber-400" : "text-slate-400 dark:text-slate-500"
+                          }`}
+                        >
+                          {hasVideo ? "Ready to watch" : "Coming soon"}
+                        </p>
+                        {hasVideo && (
+                          <VideoTopicCompletedBadge topicId={topic.id} compact />
+                        )}
+                      </div>
                     </div>
                   </Link>
                 );
@@ -384,18 +419,18 @@ export function ChapterVideoPlaylistClient({
           {/* ============================================================ */}
           <section className="order-2 lg:order-1 lg:col-span-7 xl:col-span-8 lg:h-full lg:overflow-y-auto lg:pr-2 py-6 sm:py-8 flex flex-col gap-4 min-w-0">
           {/* List Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-slate-200/75">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-slate-200/75 dark:border-white/[0.08]">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
+              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
                 Lecture Playlist
               </span>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
                 {topics.length} {topics.length === 1 ? "Topic" : "Topics"} in Unit{" "}
                 {paddedUnitNumber}
               </h2>
             </div>
 
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-slate-200/80 px-3.5 py-1.5 text-xs font-semibold text-slate-600 shadow-2xs">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#161C26] border border-slate-200/80 dark:border-white/10 px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 shadow-2xs">
               <PlayCircle className="h-3.5 w-3.5 text-amber-500" />
               <span>
                 {readyTopics.length} of {topics.length} Ready
@@ -404,14 +439,14 @@ export function ChapterVideoPlaylistClient({
           </div>
 
           {topics.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-slate-300 bg-white py-16 px-6 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
+            <div className="rounded-3xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#11151C] py-16 px-6 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 dark:bg-white/[0.08] text-slate-500 dark:text-slate-400">
                 <Video className="h-5 w-5" />
               </div>
-              <h3 className="mt-4 text-base font-bold text-slate-900">
+              <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-slate-100">
                 No topics listed yet
               </h3>
-              <p className="mt-1 text-xs sm:text-sm text-slate-500">
+              <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 Video lectures for this chapter will appear here as soon as they
                 are published.
               </p>
@@ -433,10 +468,10 @@ export function ChapterVideoPlaylistClient({
                   <Link
                     key={topic.id}
                     href={watchHref}
-                    className="group relative flex flex-col sm:flex-row items-stretch gap-3.5 sm:gap-4 rounded-2xl bg-white p-3 sm:p-3.5 border border-slate-200/80 shadow-[0_4px_18px_-6px_rgba(15,23,42,0.05)] hover:shadow-[0_14px_30px_-10px_rgba(15,23,42,0.12)] hover:border-slate-300/90 hover:-translate-y-0.5 transition-all duration-200"
+                    className="group relative flex flex-col sm:flex-row items-stretch gap-3.5 sm:gap-4 rounded-2xl bg-white dark:bg-[#11151C] p-3 sm:p-3.5 border border-slate-200/80 dark:border-white/[0.08] shadow-[0_4px_18px_-6px_rgba(15,23,42,0.05)] dark:shadow-none hover:shadow-[0_14px_30px_-10px_rgba(15,23,42,0.12)] dark:hover:bg-[#161C26] hover:border-slate-300/90 dark:hover:border-white/18 hover:-translate-y-0.5 transition-all duration-200"
                   >
                     {/* Index Number (Desktop) */}
-                    <span className="hidden sm:flex w-6 shrink-0 items-center justify-center font-mono text-xs font-bold text-slate-400 group-hover:text-slate-800 tabular-nums transition-colors">
+                    <span className="hidden sm:flex w-6 shrink-0 items-center justify-center font-mono text-xs font-bold text-slate-400 dark:text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-200 tabular-nums transition-colors">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
 
@@ -508,36 +543,39 @@ export function ChapterVideoPlaylistClient({
                     {/* Row Metadata */}
                     <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
                       <div>
-                        <div className="flex items-center mb-1.5">
+                        <div className="flex items-center gap-2 mb-1.5">
                           <span
                             className={`font-mono text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
                               hasVideo
-                                ? "bg-amber-50 border-amber-200/80 text-amber-800"
-                                : "bg-slate-100 border-slate-200/70 text-slate-500"
+                                ? "bg-amber-50 dark:bg-amber-500/15 border-amber-200/80 dark:border-amber-400/35 text-amber-800 dark:text-amber-300"
+                                : "bg-slate-100 dark:bg-white/[0.06] border-slate-200/70 dark:border-white/10 text-slate-500 dark:text-slate-400"
                             }`}
                           >
                             Topic {topic.topic_number}
                           </span>
+                          {hasVideo && (
+                            <VideoTopicCompletedBadge topicId={topic.id} />
+                          )}
                         </div>
 
-                        <h3 className="text-sm sm:text-[15px] font-bold text-slate-900 group-hover:text-slate-950 leading-snug line-clamp-2">
+                        <h3 className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-slate-100 group-hover:text-slate-950 dark:group-hover:text-white leading-snug line-clamp-2">
                           {topic.video_title || topic.title}
                         </h3>
 
                         {(topic.video_description || topic.summary) && (
-                          <p className="mt-1 text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
                             {topic.video_description || topic.summary}
                           </p>
                         )}
                       </div>
 
-                      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1.5 font-medium truncate">
-                          <GraduationCap className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          <GraduationCap className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
                           <span className="truncate">{teacher}</span>
                         </span>
 
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-600 group-hover:text-amber-700 shrink-0 transition-colors">
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 group-hover:text-amber-700 dark:group-hover:text-amber-400 shrink-0 transition-colors">
                           <span>{hasVideo ? "Watch" : "Preview"}</span>
                           <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                         </span>
@@ -554,7 +592,7 @@ export function ChapterVideoPlaylistClient({
         {/* RIGHT COLUMN (~35%): Static, Vertically Centered Bright Hero */}
         {/* ============================================================ */}
         <aside className="order-1 lg:order-2 lg:col-span-5 xl:col-span-4 lg:h-full lg:flex lg:items-center lg:justify-center pt-6 sm:pt-8 lg:py-6">
-          <div className="relative w-full min-h-[540px] sm:min-h-[580px] lg:h-[min(640px,calc(100dvh-8.5rem))] rounded-[28px] overflow-hidden bg-white border border-slate-200/85 shadow-[0_24px_60px_-18px_rgba(15,23,42,0.14)] flex flex-col justify-between">
+          <div className="relative w-full min-h-[540px] sm:min-h-[580px] lg:h-[min(640px,calc(100dvh-8.5rem))] rounded-[28px] overflow-hidden bg-white dark:bg-[#11151C] border border-slate-200/85 dark:border-white/[0.09] shadow-[0_24px_60px_-18px_rgba(15,23,42,0.14)] dark:shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)] flex flex-col justify-between">
             {/* Upper Embedded Playlist Hero Thumbnail (Uploaded from Qoncepto Studio) */}
             {activeHeroThumbnailUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
@@ -568,13 +606,15 @@ export function ChapterVideoPlaylistClient({
               <div
                 aria-hidden="true"
                 style={{
-                  background: `radial-gradient(circle at 76% 24%, rgb(${palette.glowRgb} / 0.32) 0%, transparent 56%), radial-gradient(circle at 22% 28%, rgba(250, 204, 21, 0.24) 0%, transparent 56%), radial-gradient(circle at 55% 58%, rgb(${palette.glowRgb} / 0.16) 0%, transparent 54%), linear-gradient(160deg, ${palette.hoverBgHex} 0%, #F8FAFC 48%, #FFFFFF 100%)`,
+                  background: isDark
+                    ? `radial-gradient(circle at 76% 24%, rgb(${palette.glowRgb} / 0.34) 0%, transparent 56%), radial-gradient(circle at 22% 28%, rgba(250, 204, 21, 0.2) 0%, transparent 56%), linear-gradient(160deg, #161D29 0%, #11151C 52%, #0C1014 100%)`
+                    : `radial-gradient(circle at 76% 24%, rgb(${palette.glowRgb} / 0.32) 0%, transparent 56%), radial-gradient(circle at 22% 28%, rgba(250, 204, 21, 0.24) 0%, transparent 56%), radial-gradient(circle at 55% 58%, rgb(${palette.glowRgb} / 0.16) 0%, transparent 54%), linear-gradient(160deg, ${palette.hoverBgHex} 0%, #F8FAFC 48%, #FFFFFF 100%)`,
                 }}
                 className="absolute inset-0"
               />
             )}
 
-            {/* Progressive Soft-Blur Veil over the Lower Bright Section */}
+            {/* Progressive Soft-Blur Veil over the Lower Section */}
             <div
               aria-hidden="true"
               style={{
@@ -586,55 +626,56 @@ export function ChapterVideoPlaylistClient({
               className="pointer-events-none absolute inset-0 backdrop-blur-xl"
             />
 
-            {/* Bright White Bottom Melt (Matches Qoncepto's Bright Workspace Theme) */}
+            {/* Theme-Matched Bottom Melt */}
             <div
               aria-hidden="true"
               style={{
-                background:
-                  "linear-gradient(to top, rgba(255,255,255,0.99) 0%, rgba(255,255,255,0.94) 34%, rgba(255,255,255,0.62) 60%, rgba(255,255,255,0.12) 82%, rgba(255,255,255,0) 100%)",
+                background: isDark
+                  ? "linear-gradient(to top, rgba(17,21,28,0.99) 0%, rgba(17,21,28,0.94) 34%, rgba(17,21,28,0.68) 60%, rgba(17,21,28,0.16) 82%, rgba(17,21,28,0) 100%)"
+                  : "linear-gradient(to top, rgba(255,255,255,0.99) 0%, rgba(255,255,255,0.94) 34%, rgba(255,255,255,0.62) 60%, rgba(255,255,255,0.12) 82%, rgba(255,255,255,0) 100%)",
               }}
               className="pointer-events-none absolute inset-0"
             />
 
-            {/* Top Floating Frosted Light Badges */}
+            {/* Top Floating Frosted Badges */}
             <div className="relative z-10 p-5 sm:p-6 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 border border-slate-200/80 px-3 py-1 text-[11px] font-semibold text-slate-800 backdrop-blur-md shadow-2xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 dark:bg-[#0C1014]/80 border border-slate-200/80 dark:border-white/15 px-3 py-1 text-[11px] font-semibold text-slate-800 dark:text-slate-100 backdrop-blur-md shadow-2xs">
                 <span className="font-mono">Unit {paddedUnitNumber}</span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300 dark:text-slate-500">·</span>
                 <span>{subjectCode}</span>
               </span>
-              <span className="rounded-full bg-white/85 border border-amber-200/90 px-3 py-1 text-[10.5px] font-bold text-amber-800 backdrop-blur-md shadow-2xs">
+              <span className="rounded-full bg-white/85 dark:bg-[#0C1014]/80 border border-amber-200/90 dark:border-amber-400/35 px-3 py-1 text-[10.5px] font-bold text-amber-800 dark:text-amber-300 backdrop-blur-md shadow-2xs">
                 Sem {semesterNumber}
               </span>
             </div>
 
-            {/* Bottom Overlaid Chapter Info & Action Row (Crisp Dark Ink on Bright Surface) */}
+            {/* Bottom Overlaid Chapter Info & Action Row */}
             <div className="relative z-10 mt-auto p-6 sm:p-7 pt-20 flex flex-col gap-3.5">
               <div>
-                <p className="text-[11.5px] font-semibold tracking-wide text-amber-700">
+                <p className="text-[11.5px] font-semibold tracking-wide text-amber-700 dark:text-amber-400">
                   {subjectName} · {defaultTeacherName}
                 </p>
-                <h1 className="mt-1 text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-tight">
+                <h1 className="mt-1 text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-slate-100 leading-tight">
                   {unit.title}
                 </h1>
-                <p className="mt-2 text-xs sm:text-[13.5px] leading-relaxed text-slate-600 line-clamp-3">
+                <p className="mt-2 text-xs sm:text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-3">
                   {unit.syllabus_text ||
                     `Complete topic-by-topic video lectures for ${unit.title}, mapped to your Semester ${semesterNumber} ${subjectName} curriculum.`}
                 </p>
               </div>
 
               {/* Bottom Stats + Primary Watch CTA Row */}
-              <div className="mt-2 pt-3.5 border-t border-slate-200/85 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 text-xs font-semibold text-slate-700">
+              <div className="mt-2 pt-3.5 border-t border-slate-200/85 dark:border-white/10 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
-                    <PlayCircle className="h-4 w-4 text-amber-600" />
+                    <PlayCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                     <span>
                       {readyTopics.length}/{topics.length}
                     </span>
                   </span>
                   {runtimeLabel && (
-                    <span className="inline-flex items-center gap-1.5 tabular-nums text-slate-500">
-                      <Clock className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="inline-flex items-center gap-1.5 tabular-nums text-slate-500 dark:text-slate-400">
+                      <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
                       <span>{runtimeLabel}</span>
                     </span>
                   )}
@@ -642,7 +683,7 @@ export function ChapterVideoPlaylistClient({
                     href={`/app/subjects/${subjectId}/notes/${unit.unit_number}`}
                     title="Read Chapter Study Notes"
                     aria-label="Read Chapter Study Notes"
-                    className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-950 transition-colors"
+                    className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Notes</span>
@@ -652,13 +693,13 @@ export function ChapterVideoPlaylistClient({
                 {firstPlayableTopic ? (
                   <Link
                     href={`/app/subjects/${subjectId}/videos/${unit.unit_number}/${firstPlayableTopic.id}`}
-                    className="inline-flex items-center gap-2 rounded-full bg-slate-950 hover:bg-slate-800 px-5 py-2.5 text-xs sm:text-[13px] font-bold text-[#FEF08A] shadow-[0_10px_24px_-8px_rgba(15,23,42,0.4)] transition-all active:scale-95 shrink-0"
+                    className="inline-flex items-center gap-2 rounded-full bg-slate-950 dark:bg-[#FACC15] hover:bg-slate-800 dark:hover:bg-[#FDE047] px-5 py-2.5 text-xs sm:text-[13px] font-bold text-[#FEF08A] dark:text-slate-950 shadow-[0_10px_24px_-8px_rgba(15,23,42,0.4)] transition-all active:scale-95 shrink-0"
                   >
                     <span>Watch</span>
                     <Play className="h-3.5 w-3.5 fill-current" />
                   </Link>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200/80 px-4 py-2 text-xs font-semibold text-slate-400 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 px-4 py-2 text-xs font-semibold text-slate-400 dark:text-slate-500 shrink-0">
                     <Clock className="h-3.5 w-3.5" />
                     <span>Soon</span>
                   </span>

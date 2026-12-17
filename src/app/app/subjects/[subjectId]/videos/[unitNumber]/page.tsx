@@ -157,16 +157,14 @@ export default async function ChapterVideosPlaylistPage({
 
   return (
     <PageTransition>
-      <main className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased selection:bg-amber-300 selection:text-slate-950">
+      <main className="min-h-screen bg-[#F8FAFC] dark:bg-[#0C1014] text-slate-900 dark:text-slate-100 antialiased selection:bg-amber-300 selection:text-slate-950">
         <WorkspaceHeader
           subjectId={subject.id}
           subjectName={subject.name}
           subjectCode={subject.code}
           universityName={university.short_name || university.name}
           collegeName={college.name}
-          courseName={course.name}
           departmentCode={department.short_name || department.name}
-          semesterNumber={semester.semester_number}
           studentName={user.fullName}
           backHref={`/app/subjects/${subject.id}/videos`}
           backLabel="Chapters"

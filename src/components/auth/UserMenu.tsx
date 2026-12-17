@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { LogOut, User, UserCircle2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { AnimatePresence, motion } from "motion/react";
+import { LogOut, Settings, UserCircle2 } from "lucide-react";
 import { useOptionalStudentProfile } from "@/components/profile/StudentProfileContext";
 import { performStudentSignOut } from "@/lib/auth/client-signout";
+import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
 
 interface UserMenuProps {
   studentName?: string;
@@ -26,12 +30,17 @@ export function UserMenu({
   const profile = useOptionalStudentProfile();
 
   const [open, setOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState({ top: 60, right: 16 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const resolvedName = profile?.studentName || studentName;
   const resolvedAvatarUrl =
     profile !== null ? profile.avatarUrl : avatarUrl ?? null;
+  const avatarColorClass = getStudentAvatarColorClass(
+    profile?.student.id || profile?.student.email || resolvedName
+  );
 
   const initials =
     resolvedName
@@ -43,29 +52,29 @@ export function UserMenu({
       .toUpperCase() || "S";
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
+    if (!open) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
+      if (event.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, []);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [open]);
+
+  const handleToggle = () => {
+    if (!open && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setMenuPos({
+        top: Math.round(rect.bottom + 10),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+      });
+    }
+    setHasOpened(true);
+    setOpen((prev) => !prev);
+  };
 
   const handleOpenProfile = () => {
     setOpen(false);
-    if (profile) {
-      profile.openProfile("overview");
-    }
+    profile?.openProfile("main");
   };
 
   const handleSignOut = async () => {
@@ -79,14 +88,19 @@ export function UserMenu({
   };
 
   return (
-    <div ref={menuRef} className="relative inline-block text-left">
+    <div className="relative inline-block text-left">
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label="Open user menu"
+        onClick={handleToggle}
+        aria-label="Open account menu"
         aria-expanded={open}
         aria-haspopup="menu"
-        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full ring-1 ring-slate-200/80 hover:ring-[#5B4DFF]/40 transition-all flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#5B4DFF] to-[#402ae6] text-white text-[11px] sm:text-xs font-bold shadow-2xs cursor-pointer"
+        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full ring-2 transition-all flex items-center justify-center overflow-hidden ${avatarColorClass} text-[11px] sm:text-xs font-extrabold shadow-2xs cursor-pointer touch-manipulation ${
+          open
+            ? "ring-amber-400 scale-[1.03]"
+            : "ring-slate-200/80 dark:ring-white/15 hover:ring-[#5B4DFF]/40"
+        }`}
       >
         {resolvedAvatarUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -100,49 +114,86 @@ export function UserMenu({
         )}
       </button>
 
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 mt-2.5 w-56 rounded-2xl bg-white border border-slate-200/80 shadow-xl py-1.5 z-50 animate-auth-fade-in"
-        >
-          <div className="px-3.5 py-2.5 border-b border-slate-100">
-            <div className="flex items-center gap-2">
-              <User className="h-3.5 w-3.5 text-[#5B4DFF] shrink-0" />
-              <span className="text-xs font-bold text-slate-800 truncate">
-                {resolvedName}
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400 font-medium mt-0.5 pl-5.5 truncate">
-              {profile?.student.email || "Verified Student Session"}
-            </p>
-          </div>
-
-          <div className="py-1">
-            {profile && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={handleOpenProfile}
-                className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#5B4DFF] flex items-center gap-2.5 transition-colors cursor-pointer"
+      {hasOpened &&
+        createPortal(
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                key="header-avatar-overlay"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.14 }}
+                onClick={() => setOpen(false)}
+                className="fixed inset-0 z-50 bg-slate-950/10 backdrop-blur-[1.5px]"
               >
-                <UserCircle2 className="h-3.5 w-3.5 text-slate-400" />
-                <span>View Profile</span>
-              </button>
-            )}
+                <motion.div
+                  key="header-avatar-menu"
+                  role="menu"
+                  aria-label="Account options"
+                  style={{ top: menuPos.top, right: menuPos.right }}
+                  initial={{ opacity: 0, scale: 0.9, y: -10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.92, y: -8 }}
+                  transition={{
+                    type: "spring",
+                    stiffness: 440,
+                    damping: 30,
+                    mass: 0.72,
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="qoncepto-liquid-glass fixed w-52 overflow-hidden rounded-[20px] p-1.5 text-[#171B2A] dark:text-slate-100 origin-top-right"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white dark:via-white/25 to-transparent"
+                  />
 
-            <button
-              type="button"
-              role="menuitem"
-              disabled={signingOut}
-              onClick={handleSignOut}
-              className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
-            </button>
-          </div>
-        </div>
-      )}
+                  <div className="space-y-0.5">
+                    {profile && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleOpenProfile}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-[#171B2A] dark:text-slate-100 hover:bg-white/70 dark:hover:bg-white/10 active:bg-white/80 dark:active:bg-white/15 transition-colors cursor-pointer touch-manipulation"
+                      >
+                        <UserCircle2 className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                        <span>User Profile</span>
+                      </button>
+                    )}
+
+                    <Link
+                      href="/app/dashboard?tab=settings"
+                      role="menuitem"
+                      onClick={() => setOpen(false)}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-[#171B2A] dark:text-slate-100 hover:bg-white/70 dark:hover:bg-white/10 active:bg-white/80 dark:active:bg-white/15 transition-colors touch-manipulation"
+                    >
+                      <Settings className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                      <span>Settings</span>
+                    </Link>
+                  </div>
+
+                  <div
+                    aria-hidden="true"
+                    className="my-1.5 mx-2 h-px bg-slate-900/[0.08] dark:bg-white/10"
+                  />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={signingOut}
+                    onClick={() => void handleSignOut()}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] text-[13px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50/80 dark:hover:bg-rose-500/15 active:bg-rose-50 dark:active:bg-rose-500/20 transition-colors cursor-pointer touch-manipulation disabled:opacity-50"
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" />
+                    <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
+                  </button>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }

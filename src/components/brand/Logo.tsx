@@ -54,7 +54,7 @@ export function Logo({
       {withText && (
         <div className="flex flex-col">
           <span
-            className={`font-black tracking-tight text-[#1B1B2F] ${
+            className={`font-black tracking-tight text-[#1B1B2F] dark:text-slate-100 ${
               size === "xs"
                 ? "text-sm"
                 : size === "sm"
@@ -69,7 +69,7 @@ export function Logo({
             Qoncepto
           </span>
           {subtitle && (
-            <span className="-mt-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#717588]">
+            <span className="-mt-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#717588] dark:text-slate-400">
               {subtitle}
             </span>
           )}

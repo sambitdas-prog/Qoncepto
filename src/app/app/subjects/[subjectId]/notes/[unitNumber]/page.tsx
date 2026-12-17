@@ -103,6 +103,9 @@ export default async function ChapterNotesReaderPage({
     important_topics: Array.isArray(row.important_topics)
       ? (row.important_topics as string[])
       : null,
+    has_pdf:
+      typeof row.pdf_storage_path === "string" &&
+      row.pdf_storage_path.trim().length > 0,
   }));
 
   const unitIndex = allUnits.findIndex(

@@ -103,6 +103,8 @@ export const metadata: Metadata = {
   },
 };
 
+const APP_THEME_INIT_SCRIPT = `(function(){try{if(!location.pathname.startsWith("/app"))return;var m=localStorage.getItem("qoncepto_theme_mode");var r=m==="dark"?"dark":m==="system"?(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):"light";document.documentElement.dataset.appTheme=r;var p=localStorage.getItem("qoncepto_app_prefs");if(p&&JSON.parse(p).reduceMotion){document.documentElement.dataset.reduceMotion="true";}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -110,6 +112,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: APP_THEME_INIT_SCRIPT }} />
+      </head>
       <body
         suppressHydrationWarning
         className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} font-sans antialiased`}

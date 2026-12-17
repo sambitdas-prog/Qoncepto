@@ -36,7 +36,7 @@ export default function ShippingDeliveryPage() {
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={DELIVERY_TOC_ITEMS}
             title="Delivery Sections"
@@ -115,7 +115,7 @@ export default function ShippingDeliveryPage() {
             {/* Policy Body */}
             <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
               {/* Section 1 */}
-              <section id="digital-only-scope" className="scroll-mt-6">
+              <section id="digital-only-scope" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. Scope &amp; Zero Physical Shipping
                 </h2>
@@ -130,7 +130,7 @@ export default function ShippingDeliveryPage() {
               </section>
 
               {/* Section 2 */}
-              <section id="access-timeline" className="scroll-mt-6">
+              <section id="access-timeline" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. Digital Delivery &amp; Access Timeline
                 </h2>
@@ -151,7 +151,7 @@ export default function ShippingDeliveryPage() {
               </section>
 
               {/* Section 3 */}
-              <section id="receipt-confirmation" className="scroll-mt-6">
+              <section id="receipt-confirmation" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Electronic Receipt &amp; Confirmation
                 </h2>
@@ -166,7 +166,7 @@ export default function ShippingDeliveryPage() {
               </section>
 
               {/* Section 4 */}
-              <section id="access-portal" className="scroll-mt-6">
+              <section id="access-portal" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. Accessing Your Enrolled Material
                 </h2>
@@ -193,7 +193,7 @@ export default function ShippingDeliveryPage() {
               </section>
 
               {/* Section 5 */}
-              <section id="access-issues" className="scroll-mt-6">
+              <section id="access-issues" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Delayed Provisioning &amp; Failed Payment Debits
                 </h2>
@@ -233,7 +233,7 @@ export default function ShippingDeliveryPage() {
               </section>
 
               {/* Section 6 */}
-              <section id="delivery-support" className="scroll-mt-6">
+              <section id="delivery-support" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   6. Delivery Support Channels
                 </h2>

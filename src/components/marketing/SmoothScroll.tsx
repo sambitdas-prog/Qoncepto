@@ -7,13 +7,28 @@ const HEADER_HEIGHT = 72;
 const TALL_SECTION_TOP_GAP = 28;
 
 /**
+ * Finds the first rendered (non-`display: none`) direct child of a section so
+ * responsive sections that render separate mobile/desktop subtrees (e.g.
+ * `lg:hidden` + `hidden lg:block`) never measure a hidden `0×0` child.
+ */
+function getVisibleContentEl(sectionEl: HTMLElement): HTMLElement {
+  for (const child of Array.from(sectionEl.children)) {
+    const el = child as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) {
+      return el;
+    }
+  }
+  return sectionEl;
+}
+
+/**
  * Computes a scroll target that vertically centers the section's inner content
  * inside the visible viewport beneath the sticky header (or aligns cleanly near
  * the top with balanced breathing room when the section is taller than the viewport).
  */
 function getCenteredSectionTop(sectionEl: HTMLElement): number {
-  const contentEl =
-    (sectionEl.firstElementChild as HTMLElement | null) ?? sectionEl;
+  const contentEl = getVisibleContentEl(sectionEl);
   const rect = contentEl.getBoundingClientRect();
   const absoluteTop = rect.top + window.scrollY;
   const availableHeight = window.innerHeight - HEADER_HEIGHT;
@@ -182,7 +197,7 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
 
       event.preventDefault();
       const targetY = getCenteredSectionTop(el);
-      const arriveEl = (el.firstElementChild as HTMLElement | null) ?? el;
+      const arriveEl = getVisibleContentEl(el);
       void transitionJumpTo(targetY, arriveEl);
     };
 

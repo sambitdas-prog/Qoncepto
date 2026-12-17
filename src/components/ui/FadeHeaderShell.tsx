@@ -13,12 +13,14 @@ const SURFACE_STYLES: Record<
     fadeEdge: "from-[#FAF8FF]/92 via-[#FAF8FF]/45 to-transparent",
   },
   dashboard: {
-    scrolledBg: "bg-[#F8FAFC]/88 backdrop-blur-md",
-    fadeEdge: "from-[#F8FAFC]/92 via-[#F8FAFC]/45 to-transparent",
+    scrolledBg: "bg-[#F8FAFC]/88 dark:bg-[#0C1014]/90 backdrop-blur-md",
+    fadeEdge:
+      "from-[#F8FAFC]/92 via-[#F8FAFC]/45 dark:from-[#0C1014]/92 dark:via-[#0C1014]/45 to-transparent",
   },
   white: {
-    scrolledBg: "bg-white/88 backdrop-blur-md",
-    fadeEdge: "from-white/92 via-white/45 to-transparent",
+    scrolledBg: "bg-white/88 dark:bg-[#0C1014]/90 backdrop-blur-md",
+    fadeEdge:
+      "from-white/92 via-white/45 dark:from-[#0C1014]/92 dark:via-[#0C1014]/45 to-transparent",
   },
 };
 

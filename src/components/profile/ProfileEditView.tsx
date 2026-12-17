@@ -19,6 +19,7 @@ import {
   deleteAvatarFromStorage,
   processAndUploadAvatar,
 } from "@/lib/profile/avatar-upload";
+import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
 import { fullNameSchema } from "@/lib/validation/profile";
 import { useStudentProfile } from "./StudentProfileContext";
 
@@ -53,6 +54,9 @@ export function ProfileEditView() {
       .join("")
       .slice(0, 2)
       .toUpperCase() || "S";
+  const avatarColorClass = getStudentAvatarColorClass(
+    student.id || student.email || studentName
+  );
 
   const handleAvatarFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -163,7 +167,9 @@ export function ProfileEditView() {
       {/* Photo Customizer Card */}
       <section className="rounded-3xl bg-white p-6 border border-slate-100 shadow-[0_4px_20px_-4px_rgba(23,27,42,0.04)] text-center flex flex-col items-center">
         <div className="relative">
-          <div className="w-24 h-24 rounded-full overflow-hidden bg-gradient-to-br from-[#5B4DFF] via-indigo-600 to-[#3d2db8] text-white flex items-center justify-center text-2xl font-extrabold shadow-sm ring-4 ring-slate-100/90">
+          <div
+            className={`w-24 h-24 rounded-full overflow-hidden ${avatarColorClass} flex items-center justify-center text-2xl font-extrabold shadow-sm ring-4 ring-slate-100/90 dark:ring-white/10`}
+          >
             {avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -313,7 +319,7 @@ export function ProfileEditView() {
             <button
               type="submit"
               disabled={nameSaving || draftName.trim() === studentName}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-bold shadow-xs transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-md active:scale-95 cursor-pointer disabled:opacity-50 disabled:hover:scale-100 disabled:hover:translate-y-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 dark:bg-none dark:bg-[#5B4DFF] dark:hover:bg-[#4B3DE8] text-white text-xs font-bold shadow-xs transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-md active:scale-95 cursor-pointer disabled:opacity-50 disabled:hover:scale-100 disabled:hover:translate-y-0"
             >
               {nameSaving ? (
                 <>

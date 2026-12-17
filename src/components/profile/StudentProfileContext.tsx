@@ -4,9 +4,14 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from "react";
+import {
+  hydrateProgressSnapshot,
+  type SemesterProgressSnapshot,
+} from "@/lib/academic/progress-store";
 import type {
   CurriculumSubject,
   StudentAcademicContext,
@@ -64,6 +69,7 @@ type StudentProfileProviderProps = {
   student: StudentProfileUser;
   academic: StudentAcademicContext;
   subjects: CurriculumSubject[];
+  initialProgress?: SemesterProgressSnapshot;
   children: React.ReactNode;
 };
 
@@ -71,10 +77,17 @@ export function StudentProfileProvider({
   student,
   academic,
   subjects,
+  initialProgress,
   children,
 }: StudentProfileProviderProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [currentView, setCurrentView] = useState<ProfileView>("main");
+
+  useEffect(() => {
+    if (initialProgress) {
+      hydrateProgressSnapshot(initialProgress);
+    }
+  }, [initialProgress]);
 
   const [nameOverride, setNameOverride] = useState<{
     serverBase: string;

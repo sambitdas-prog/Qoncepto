@@ -20,6 +20,22 @@ import type {
   PDFPageProxy,
   RenderTask,
 } from "pdfjs-dist/types/src/display/api";
+import {
+  useAppPreferences,
+  type PdfReadingTint,
+} from "@/lib/settings/preferences";
+
+const PDF_TINT_CANVAS_CLASS: Record<PdfReadingTint, string> = {
+  white: "",
+  sepia: "[filter:sepia(0.24)_brightness(0.97)_contrast(0.97)]",
+  dark: "[filter:invert(0.91)_hue-rotate(180deg)_contrast(0.94)_brightness(0.96)]",
+};
+
+const PDF_TINT_SHEET_BG: Record<PdfReadingTint, string> = {
+  white: "bg-white",
+  sepia: "bg-[#FBF6EA]",
+  dark: "bg-[#161920]",
+};
 
 interface SecurePdfCanvasViewerProps {
   pdfBytes: Uint8Array | null;
@@ -58,7 +74,7 @@ interface LazyPdfSheetProps {
   zoom: number;
   watermarkText: string;
   scrollRoot: HTMLDivElement | null;
-  onPageVisible: (pageNumber: number) => void;
+  pdfTint: PdfReadingTint;
   registerPageRef: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
 
@@ -74,7 +90,7 @@ function LazyPdfSheet({
   zoom,
   watermarkText,
   scrollRoot,
-  onPageVisible,
+  pdfTint,
   registerPageRef,
 }: LazyPdfSheetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -86,7 +102,7 @@ function LazyPdfSheet({
   const cssWidth = Math.max(240, Math.round(sheetWidth * zoom));
   const cssHeight = Math.round(cssWidth * aspectRatio);
 
-  // Lazy mount/unmount near viewport (640px buffer) + active page tracking
+  // Lazy mount/unmount near viewport (640px buffer)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -104,28 +120,12 @@ function LazyPdfSheet({
       }
     );
 
-    const activeObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
-            onPageVisible(meta.pageNumber);
-          }
-        }
-      },
-      {
-        root: scrollRoot,
-        threshold: [0.4, 0.7],
-      }
-    );
-
     renderObserver.observe(el);
-    activeObserver.observe(el);
 
     return () => {
       renderObserver.disconnect();
-      activeObserver.disconnect();
     };
-  }, [meta.pageNumber, onPageVisible, scrollRoot]);
+  }, [scrollRoot]);
 
   // Render crisp HiDPI PDF page onto canvas (supersampled for zoom clarity)
   useEffect(() => {
@@ -242,22 +242,24 @@ function LazyPdfSheet({
         registerPageRef(meta.pageNumber, node);
       }}
       style={{ minHeight: `${cssHeight}px` }}
-      className="relative w-full bg-white rounded-[3px] shadow-[0_4px_24px_-4px_rgba(15,23,42,0.065),0_1px_3px_rgba(15,23,42,0.035)] ring-1 ring-slate-900/[0.04] overflow-hidden select-none"
+      className={`relative w-full ${PDF_TINT_SHEET_BG[pdfTint]} rounded-[3px] shadow-[0_4px_24px_-4px_rgba(15,23,42,0.065),0_1px_3px_rgba(15,23,42,0.035)] ring-1 ring-slate-900/[0.04] overflow-hidden select-none`}
     >
       {shouldRender ? (
         <canvas
           ref={canvasRef}
           onContextMenu={(e) => e.preventDefault()}
           draggable={false}
-          className={`block w-full h-auto transition-opacity duration-200 ${
+          className={`block w-full h-auto transition-opacity duration-200 ${PDF_TINT_CANVAS_CLASS[pdfTint]} ${
             isRendered ? "opacity-100" : "opacity-0"
           }`}
         />
       ) : null}
 
       {(!shouldRender || !isRendered) && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white">
-          <Loader2 className="h-5 w-5 animate-spin text-slate-300" />
+        <div
+          className={`absolute inset-0 flex items-center justify-center ${PDF_TINT_SHEET_BG[pdfTint]}`}
+        >
+          <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
         </div>
       )}
     </div>
@@ -284,6 +286,8 @@ export function SecurePdfCanvasViewer({
   topSlot,
 }: SecurePdfCanvasViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const { prefs: appPrefs } = useAppPreferences();
+  const pdfTint = appPrefs.pdfTint;
   const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null);
   const pageRefsMap = useRef<Map<number, HTMLDivElement>>(new Map());
   const zoomWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -294,6 +298,7 @@ export function SecurePdfCanvasViewer({
   const [isParsing, setIsParsing] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const currentPageRef = useRef(1);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   const [sheetWidth, setSheetWidth] = useState(MAX_SHEET_WIDTH);
@@ -741,20 +746,84 @@ export function SecurePdfCanvasViewer({
 
   const totalPages = pagesMeta.length;
 
+  const commitActivePage = useCallback(
+    (nextPage: number) => {
+      if (nextPage === currentPageRef.current) return;
+      currentPageRef.current = nextPage;
+      setCurrentPage(nextPage);
+      onActivePageChange?.(nextPage);
+    },
+    [onActivePageChange]
+  );
+
+  // Deterministic rAF-throttled page tracker (glitch-free on phones even when
+  // 2 short pages fit on screen or a single pinch-zoomed page exceeds viewport height)
+  useEffect(() => {
+    if (!scrollRootEl || totalPages <= 0) return;
+
+    let rafId: number | null = null;
+
+    const computeActivePage = () => {
+      rafId = null;
+      if (scrollRootEl.scrollTop <= 8) {
+        commitActivePage(1);
+        return;
+      }
+      if (
+        scrollRootEl.scrollHeight > scrollRootEl.clientHeight + 16 &&
+        scrollRootEl.scrollTop + scrollRootEl.clientHeight >=
+          scrollRootEl.scrollHeight - 8
+      ) {
+        commitActivePage(totalPages);
+        return;
+      }
+
+      const rootRect = scrollRootEl.getBoundingClientRect();
+      const anchorY = rootRect.top + rootRect.height * 0.42;
+
+      let bestPage = currentPageRef.current;
+      let bestDistance = Number.POSITIVE_INFINITY;
+
+      for (const [pageNumber, el] of pageRefsMap.current.entries()) {
+        const r = el.getBoundingClientRect();
+        if (r.top <= anchorY && r.bottom >= anchorY) {
+          bestPage = pageNumber;
+          bestDistance = 0;
+          break;
+        }
+        const dist =
+          anchorY < r.top ? r.top - anchorY : anchorY - r.bottom;
+        if (dist < bestDistance) {
+          bestDistance = dist;
+          bestPage = pageNumber;
+        }
+      }
+
+      commitActivePage(Math.max(1, Math.min(totalPages, bestPage)));
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(computeActivePage);
+    };
+
+    scheduleUpdate();
+    scrollRootEl.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      scrollRootEl.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [scrollRootEl, totalPages, zoom, sheetWidth, commitActivePage]);
+
   useEffect(() => {
     if (totalPages > 0) {
+      currentPageRef.current = 1;
       queueMicrotask(() => revealMobilePagePill());
     }
   }, [totalPages, revealMobilePagePill]);
-
-  const handlePageVisible = useCallback(
-    (pageNumber: number) => {
-      setCurrentPage(pageNumber);
-      onActivePageChange?.(pageNumber);
-      revealMobilePagePill();
-    },
-    [onActivePageChange, revealMobilePagePill]
-  );
 
   const scrollToPage = useCallback(
     (targetPage: number, behavior: ScrollBehavior = "smooth") => {
@@ -763,10 +832,11 @@ export function SecurePdfCanvasViewer({
       const el = pageRefsMap.current.get(clamped);
       if (el) {
         el.scrollIntoView({ behavior, block: "start" });
-        setCurrentPage(clamped);
+        commitActivePage(clamped);
+        revealMobilePagePill();
       }
     },
-    [totalPages]
+    [totalPages, commitActivePage, revealMobilePagePill]
   );
 
   // Honor external topic page jumps (0ms instant navigation inside a combined Unit PDF)
@@ -792,12 +862,12 @@ export function SecurePdfCanvasViewer({
   const showLoader = isLoading || isParsing;
 
   const pillBtnClass =
-    "pill-tip w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100/90 active:scale-95 transition-all cursor-pointer disabled:opacity-35 disabled:pointer-events-none";
+    "pill-tip w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/90 dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer disabled:opacity-35 disabled:pointer-events-none";
 
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="relative flex-1 min-w-0 flex overflow-hidden bg-[#F4F5F7] select-none print:hidden"
+      className="relative flex-1 min-w-0 flex overflow-hidden bg-[#F4F5F7] dark:bg-[#0C1014] select-none print:hidden"
     >
       {/* Viewport-clipped GPU-promoted viewing pane — ONLY this pane blurs in <2ms on capture */}
       <div
@@ -826,24 +896,24 @@ export function SecurePdfCanvasViewer({
         {/* Center Narrow Frameless Document Stream */}
         {showLoader ? (
           <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 text-slate-400">
-            <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
-            <p className="text-xs font-medium text-slate-500">
+            <Loader2 className="h-6 w-6 animate-spin text-brand-600 dark:text-[#A5B4FC]" />
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Fetching resources...
             </p>
           </div>
         ) : displayError ? (
           <div className="max-w-[660px] w-full mx-auto min-h-[72vh] flex flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="w-10 h-10 rounded-full bg-white shadow-xs ring-1 ring-slate-900/[0.06] flex items-center justify-center text-rose-500">
+            <div className="w-10 h-10 rounded-full bg-white dark:bg-[#161C26] shadow-xs ring-1 ring-slate-900/[0.06] dark:ring-white/10 flex items-center justify-center text-rose-500 dark:text-rose-400">
               <AlertCircle className="h-5 w-5" />
             </div>
-            <p className="text-sm font-semibold text-slate-800 max-w-sm">
+            <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 max-w-sm">
               {displayError}
             </p>
             {onReload && (
               <button
                 type="button"
                 onClick={onReload}
-                className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer"
+                className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 dark:bg-[#1E2736] hover:bg-slate-800 dark:hover:bg-[#273347] text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 Try again
               </button>
@@ -867,7 +937,7 @@ export function SecurePdfCanvasViewer({
                   zoom={zoom}
                   watermarkText={studentWatermark}
                   scrollRoot={scrollRootEl}
-                  onPageVisible={handlePageVisible}
+                  pdfTint={pdfTint}
                   registerPageRef={registerPageRef}
                 />
               ))}
@@ -896,7 +966,7 @@ export function SecurePdfCanvasViewer({
       {/* Right Vertical Floating Control Pill — Desktop/Tablet only (stays crisp outside the blurred viewing pane) */}
       <aside
         aria-label="Reader controls"
-        className="hidden md:flex fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)]"
+        className="hidden md:flex fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/95 dark:bg-[#11151C]/95 backdrop-blur-md border border-slate-200/80 dark:border-white/10 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.10),0_2px_6px_rgba(15,23,42,0.04)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.65)]"
       >
         {/* 1. Reader Actions */}
         <button
@@ -908,7 +978,7 @@ export function SecurePdfCanvasViewer({
           className={pillBtnClass}
         >
           <RotateCw
-            className={`h-4 w-4 ${showLoader ? "animate-spin text-brand-600" : ""}`}
+            className={`h-4 w-4 ${showLoader ? "animate-spin text-brand-600 dark:text-[#A5B4FC]" : ""}`}
           />
         </button>
 
@@ -919,12 +989,12 @@ export function SecurePdfCanvasViewer({
           data-tip={isBookmarked ? "Bookmarked" : "Bookmark topic"}
           className={`${pillBtnClass} ${
             isBookmarked
-              ? "text-amber-500 hover:text-amber-600 bg-amber-50/70"
+              ? "text-amber-500 dark:text-amber-400 hover:text-amber-600 bg-amber-50/70 dark:bg-amber-500/15"
               : ""
           }`}
         >
           <Bookmark
-            className={`h-4 w-4 ${isBookmarked ? "fill-amber-500" : ""}`}
+            className={`h-4 w-4 ${isBookmarked ? "fill-amber-500 dark:fill-amber-400" : ""}`}
           />
         </button>
 
@@ -934,7 +1004,9 @@ export function SecurePdfCanvasViewer({
           aria-label={isFocusMode ? "Exit focus mode" : "Focus mode"}
           data-tip={isFocusMode ? "Exit focus mode" : "Focus mode"}
           className={`${pillBtnClass} ${
-            isFocusMode ? "text-brand-600 bg-indigo-50/80" : ""
+            isFocusMode
+              ? "text-brand-600 dark:text-[#A5B4FC] bg-indigo-50/80 dark:bg-[#5B4DFF]/20"
+              : ""
           }`}
         >
           {isFocusMode ? (
@@ -945,7 +1017,7 @@ export function SecurePdfCanvasViewer({
         </button>
 
         {/* Hairline Divider */}
-        <div className="w-5 h-px bg-slate-200/85 my-0.5" />
+        <div className="w-5 h-px bg-slate-200/85 dark:bg-white/10 my-0.5" />
 
         {/* 2. Pagination */}
         <button
@@ -963,11 +1035,11 @@ export function SecurePdfCanvasViewer({
           aria-label={`Page ${totalPages > 0 ? currentPage : 0} of ${totalPages}`}
           className="flex flex-col items-center justify-center py-0.5 font-mono text-[10px] leading-none tabular-nums select-none"
         >
-          <span className="font-semibold text-slate-800">
+          <span className="font-semibold text-slate-800 dark:text-slate-100">
             {totalPages > 0 ? currentPage : "–"}
           </span>
-          <span className="w-3 h-px bg-slate-200 my-1" />
-          <span className="text-slate-400">
+          <span className="w-3 h-px bg-slate-200 dark:bg-white/12 my-1" />
+          <span className="text-slate-400 dark:text-slate-500">
             {totalPages > 0 ? totalPages : "–"}
           </span>
         </div>
@@ -984,7 +1056,7 @@ export function SecurePdfCanvasViewer({
         </button>
 
         {/* Hairline Divider */}
-        <div className="w-5 h-px bg-slate-200/85 my-0.5" />
+        <div className="w-5 h-px bg-slate-200/85 dark:bg-white/10 my-0.5" />
 
         {/* 3. Zoom Controls */}
         <button
@@ -998,7 +1070,7 @@ export function SecurePdfCanvasViewer({
           <ZoomIn className="h-4 w-4" />
         </button>
 
-        <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums py-0.5 select-none">
+        <span className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-300 tabular-nums py-0.5 select-none">
           {Math.round(zoom * 100)}%
         </span>
 

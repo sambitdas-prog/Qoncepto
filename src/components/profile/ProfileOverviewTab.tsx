@@ -30,6 +30,7 @@ import {
   deleteAvatarFromStorage,
   processAndUploadAvatar,
 } from "@/lib/profile/avatar-upload";
+import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
 import {
   FEEDBACK_CATEGORIES,
   fullNameSchema,
@@ -101,6 +102,9 @@ export function ProfileOverviewTab() {
       .join("")
       .slice(0, 2)
       .toUpperCase() || "S";
+  const avatarColorClass = getStudentAvatarColorClass(
+    student.id || student.email || studentName
+  );
 
   const handleAvatarFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -253,7 +257,9 @@ export function ProfileOverviewTab() {
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
         <div className="flex items-start gap-4">
           <div className="relative shrink-0">
-            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[#5B4DFF] to-[#402ae6] text-white flex items-center justify-center text-lg font-extrabold shadow-sm ring-2 ring-indigo-50">
+            <div
+              className={`w-16 h-16 rounded-2xl overflow-hidden ${avatarColorClass} flex items-center justify-center text-lg font-extrabold shadow-sm ring-2 ring-slate-100 dark:ring-white/10`}
+            >
               {avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -519,7 +525,8 @@ export function ProfileOverviewTab() {
                 {overall.percentage}%
               </span>
               <span className="text-xs font-semibold text-slate-500">
-                {overall.completedUnits} of {overall.totalUnits} units covered
+                {overall.completedUnits} of {overall.totalUnits}{" "}
+                {overall.isBatchProgress ? "items" : "notes"} covered
               </span>
             </div>
           </div>

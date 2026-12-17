@@ -14,6 +14,7 @@ type TopicReaderWorkspaceProps = {
   onToggleFocusMode: () => void;
   jumpRequest?: { page: number; seq: number } | null;
   onActivePageChange?: (pageNumber: number) => void;
+  onPdfLoaded?: (loaded: boolean) => void;
 };
 
 const BOOKMARKS_STORAGE_KEY = "qoncepto_bookmarked_topics";
@@ -77,6 +78,7 @@ export function TopicReaderWorkspace({
   onToggleFocusMode,
   jumpRequest,
   onActivePageChange,
+  onPdfLoaded,
 }: TopicReaderWorkspaceProps) {
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(
     () => new Set()
@@ -128,6 +130,7 @@ export function TopicReaderWorkspace({
     setIsPdfLoading(true);
     setPdfError(null);
     setPdfBytes(null);
+    onPdfLoaded?.(false);
 
     try {
       const ticketRes = await issueUnitDrmTicket(unitId);
@@ -162,12 +165,13 @@ export function TopicReaderWorkspace({
         ticketRes.decryptionKey
       );
       setPdfBytes(decryptedBytes);
+      onPdfLoaded?.(true);
     } catch {
       setPdfError("Network error while loading secured study notes.");
     } finally {
       setIsPdfLoading(false);
     }
-  }, []);
+  }, [onPdfLoaded]);
 
   // Fetch the combined Chapter PDF ONCE per unit (never re-fetch when clicking topics!)
   useEffect(() => {

@@ -18,13 +18,11 @@ function SubjectProgressRow({
   onNavigate: () => void;
 }) {
   const progress = useSubjectProgress(subject.id);
-  const totalUnits = subject.noteUnitsCount;
-  const completedCount = Math.min(totalUnits, progress.completedUnits.length);
-  const percent =
-    totalUnits > 0
-      ? Math.min(100, Math.round((completedCount / totalUnits) * 100))
-      : 0;
-  const isDone = totalUnits > 0 && completedCount >= totalUnits;
+  const totalPublished = progress.totalPublished;
+  const completedCount = progress.completedCount;
+  const percent = progress.percentage;
+  const isDone = totalPublished > 0 && completedCount >= totalPublished;
+  const unitLabel = progress.isBatchProgress ? "items" : "notes";
 
   return (
     <Link
@@ -80,8 +78,8 @@ function SubjectProgressRow({
           />
         </div>
         <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">
-          {totalUnits > 0
-            ? `${completedCount}/${totalUnits} units`
+          {totalPublished > 0
+            ? `${completedCount}/${totalPublished} ${unitLabel}`
             : "Coming soon"}
         </span>
       </div>
@@ -158,10 +156,12 @@ export function ProfileSubjectsTab() {
             </div>
 
             <p className="mt-1 text-sm font-extrabold text-slate-900">
-              {overall.completedUnits} of {overall.totalUnits} units completed
+              {overall.completedUnits} of {overall.totalUnits}{" "}
+              {overall.isBatchProgress ? "items" : "notes"} completed
             </p>
             <p className="text-[11px] font-medium text-slate-400 mt-0.5">
-              {overall.completedSubjectsCount} of {overall.totalSubjectsCount}{" "}
+              {overall.completedSubjectsCount} of{" "}
+              {overall.activeSubjectsCount || overall.totalSubjectsCount}{" "}
               subjects finished
             </p>
           </div>

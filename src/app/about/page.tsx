@@ -46,7 +46,7 @@ export default function AboutUsPage() {
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={ABOUT_TOC_ITEMS}
             title="About Sections"
@@ -110,7 +110,7 @@ export default function AboutUsPage() {
             {/* Body */}
             <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
               {/* Section 1 */}
-              <section id="who-we-are" className="scroll-mt-6">
+              <section id="who-we-are" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. Who We Are
                 </h2>
@@ -125,7 +125,7 @@ export default function AboutUsPage() {
               </section>
 
               {/* Section 2 */}
-              <section id="problems-we-solve" className="scroll-mt-6">
+              <section id="problems-we-solve" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. The Engineering Academic Disconnect We Solve
                 </h2>
@@ -165,7 +165,7 @@ export default function AboutUsPage() {
               </section>
 
               {/* Section 3 */}
-              <section id="track-architecture" className="scroll-mt-6">
+              <section id="track-architecture" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Personalized Academic Track Architecture
                 </h2>
@@ -183,7 +183,7 @@ export default function AboutUsPage() {
               </section>
 
               {/* Section 4 */}
-              <section id="what-we-offer" className="scroll-mt-6">
+              <section id="what-we-offer" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. What We Offer Students
                 </h2>
@@ -212,7 +212,7 @@ export default function AboutUsPage() {
               </section>
 
               {/* Section 5 */}
-              <section id="standards-independence" className="scroll-mt-6">
+              <section id="standards-independence" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Independence, Privacy &amp; Student Trust
                 </h2>
@@ -241,7 +241,7 @@ export default function AboutUsPage() {
               </section>
 
               {/* Section 6 */}
-              <section id="operating-presence" className="scroll-mt-6">
+              <section id="operating-presence" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   6. Operating Presence &amp; Student Support
                 </h2>

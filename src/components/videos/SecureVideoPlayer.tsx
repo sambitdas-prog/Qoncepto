@@ -229,19 +229,19 @@ export function SecureVideoPlayer({
         </div>
 
         {/* Tablet & Desktop (>= 768px): Original Editorial Fallback */}
-        <div className="hidden md:flex relative w-full aspect-video min-h-[280px] rounded-xl bg-[#F4F5F7] border border-slate-200/85 flex-col items-center justify-center px-6 py-8 text-center">
+        <div className="hidden md:flex relative w-full aspect-video min-h-[280px] rounded-xl bg-[#F4F5F7] dark:bg-[#11151C] border border-slate-200/85 dark:border-white/[0.08] flex-col items-center justify-center px-6 py-8 text-center">
           <div className="max-w-sm flex flex-col items-center">
-            <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
+            <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
               <span>Unit {paddedUnit}</span>
-              <span className="text-slate-300">/</span>
+              <span className="text-slate-300 dark:text-slate-600">/</span>
               <span>Topic {topic.topic_number}</span>
             </div>
 
-            <h2 className="mt-2.5 text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+            <h2 className="mt-2.5 text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               Video lecture not published yet
             </h2>
 
-            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-500">
+            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
               This session hasn&apos;t been uploaded yet. You can study the
               chapter notes in the meantime.
             </p>
@@ -249,7 +249,7 @@ export function SecureVideoPlayer({
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <Link
                 href={notesHref}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-white transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-[#FACC15] hover:bg-slate-800 dark:hover:bg-[#FDE047] px-3.5 py-2 text-xs font-medium text-white dark:text-slate-950 transition-colors"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>Open Notes</span>
@@ -259,7 +259,7 @@ export function SecureVideoPlayer({
                 <Link
                   href={previousLecture.href}
                   title={previousLecture.title}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-[#161C26] hover:border-slate-300 dark:hover:border-white/25 hover:text-slate-950 dark:hover:text-white px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 transition-colors"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>Previous Lecture</span>
@@ -267,7 +267,7 @@ export function SecureVideoPlayer({
               ) : (
                 <Link
                   href={unitPlaylistHref}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-[#161C26] hover:border-slate-300 dark:hover:border-white/25 hover:text-slate-950 dark:hover:text-white px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 transition-colors"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>All Lectures</span>
@@ -278,7 +278,7 @@ export function SecureVideoPlayer({
                 <Link
                   href={nextLecture.href}
                   title={nextLecture.title}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 hover:text-slate-950 px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-[#161C26] hover:border-slate-300 dark:hover:border-white/25 hover:text-slate-950 dark:hover:text-white px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 transition-colors"
                 >
                   <span>Next Topic</span>
                   <ArrowRight className="h-3.5 w-3.5" />

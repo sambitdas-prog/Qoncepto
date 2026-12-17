@@ -109,7 +109,7 @@ export function ProfileFeedbackView() {
                     onClick={() => setCategory(pill.id)}
                     className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer text-center ${
                       active
-                        ? "bg-slate-900 text-white border-slate-900"
+                        ? "bg-slate-900 dark:bg-[#5B4DFF] text-white border-slate-900 dark:border-[#5B4DFF]"
                         : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100"
                     }`}
                   >
@@ -181,7 +181,7 @@ export function ProfileFeedbackView() {
             <button
               type="submit"
               disabled={sending || message.trim().length < 10}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-md active:scale-95 cursor-pointer disabled:opacity-50 disabled:hover:scale-100 disabled:hover:translate-y-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-[#5B4DFF] hover:bg-slate-800 dark:hover:bg-[#4B3DE8] text-white text-xs font-bold shadow-xs transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-md active:scale-95 cursor-pointer disabled:opacity-50 disabled:hover:scale-100 disabled:hover:translate-y-0"
             >
               {sending ? (
                 <>

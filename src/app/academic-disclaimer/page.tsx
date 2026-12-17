@@ -36,7 +36,7 @@ export default function AcademicDisclaimerPage() {
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={DISCLAIMER_TOC_ITEMS}
             title="Disclaimer Sections"
@@ -99,7 +99,7 @@ export default function AcademicDisclaimerPage() {
             {/* Body */}
             <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
               {/* Section 1 */}
-              <section id="non-affiliation" className="scroll-mt-6">
+              <section id="non-affiliation" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. Independent Educational Platform &amp; Non-Affiliation
                 </h2>
@@ -114,7 +114,7 @@ export default function AcademicDisclaimerPage() {
               </section>
 
               {/* Section 2 */}
-              <section id="nominative-fair-use" className="scroll-mt-6">
+              <section id="nominative-fair-use" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. Course Codes &amp; Nominative Fair Use
                 </h2>
@@ -129,7 +129,7 @@ export default function AcademicDisclaimerPage() {
               </section>
 
               {/* Section 3 */}
-              <section id="educational-nature" className="scroll-mt-6">
+              <section id="educational-nature" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Supplemental Nature of PYQs &amp; Study Guides
                 </h2>
@@ -144,7 +144,7 @@ export default function AcademicDisclaimerPage() {
               </section>
 
               {/* Section 4 */}
-              <section id="no-score-guarantee" className="scroll-mt-6">
+              <section id="no-score-guarantee" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. No Guarantee of Exam Questions or Academic Grades
                 </h2>
@@ -163,7 +163,7 @@ export default function AcademicDisclaimerPage() {
               </section>
 
               {/* Section 5 */}
-              <section id="official-cross-check" className="scroll-mt-6">
+              <section id="official-cross-check" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Official Circulars &amp; Model Curricula
                 </h2>
@@ -178,7 +178,7 @@ export default function AcademicDisclaimerPage() {
               </section>
 
               {/* Section 6 */}
-              <section id="errata-reporting" className="scroll-mt-6">
+              <section id="errata-reporting" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   6. Reporting Errata &amp; Related Policies
                 </h2>

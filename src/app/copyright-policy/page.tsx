@@ -36,7 +36,7 @@ export default function CopyrightPolicyPage() {
       {/* Independent Split-Containers Layout */}
       <div className="flex-1 lg:overflow-hidden flex flex-col lg:flex-row w-full max-w-[1500px] mx-auto">
         {/* CONTAINER 1 (Left): Independent Table of Contents Container */}
-        <aside className="w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-slate-50/50 p-4 sm:p-6 lg:h-full lg:overflow-y-auto">
+        <aside className="sticky top-14 sm:top-16 z-30 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[330px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200/80 bg-white/95 backdrop-blur-md lg:bg-slate-50/50 lg:backdrop-blur-none px-4 py-2.5 sm:p-6 lg:h-full lg:overflow-y-auto">
           <LegalTableOfContents
             items={COPYRIGHT_TOC_ITEMS}
             title="IP Policy Sections"
@@ -100,7 +100,7 @@ export default function CopyrightPolicyPage() {
             {/* Body */}
             <div className="space-y-12 text-slate-700 leading-relaxed text-sm sm:text-base">
               {/* Section 1 */}
-              <section id="proprietary-ip" className="scroll-mt-6">
+              <section id="proprietary-ip" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   1. Ownership of Proprietary Platform Content
                 </h2>
@@ -115,7 +115,7 @@ export default function CopyrightPolicyPage() {
               </section>
 
               {/* Section 2 */}
-              <section id="third-party-curricula" className="scroll-mt-6">
+              <section id="third-party-curricula" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   2. Statutory Curricula &amp; University Attribution
                 </h2>
@@ -130,7 +130,7 @@ export default function CopyrightPolicyPage() {
               </section>
 
               {/* Section 3 */}
-              <section id="forensic-watermarking" className="scroll-mt-6">
+              <section id="forensic-watermarking" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   3. Dynamic Digital Forensic Watermarking
                 </h2>
@@ -145,7 +145,7 @@ export default function CopyrightPolicyPage() {
               </section>
 
               {/* Section 4 */}
-              <section id="prohibited-piracy" className="scroll-mt-6">
+              <section id="prohibited-piracy" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   4. Prohibited Reproduction &amp; Piracy Activities
                 </h2>
@@ -169,7 +169,7 @@ export default function CopyrightPolicyPage() {
               </section>
 
               {/* Section 5 */}
-              <section id="legal-enforcement" className="scroll-mt-6">
+              <section id="legal-enforcement" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   5. Anti-Piracy &amp; Statutory Enforcement
                 </h2>
@@ -184,7 +184,7 @@ export default function CopyrightPolicyPage() {
               </section>
 
               {/* Section 6 */}
-              <section id="takedown-notices" className="scroll-mt-6">
+              <section id="takedown-notices" className="scroll-mt-36 lg:scroll-mt-6">
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 pb-2 border-b border-slate-100">
                   6. Copyright Inquiries &amp; Takedown Notices
                 </h2>

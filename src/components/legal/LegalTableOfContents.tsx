@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ListOrdered, ChevronDown } from "lucide-react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
+import { ListOrdered, ChevronDown, X } from "lucide-react";
 import { scrollLegalToSection } from "@/components/legal/LegalSmoothScroll";
 
 export interface TocItem {
@@ -25,6 +27,12 @@ export function LegalTableOfContents({
 }: LegalTableOfContentsProps) {
   const [activeId, setActiveId] = useState<string>(items[0]?.id || "");
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setMounted(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || items.length === 0) return;
@@ -55,6 +63,15 @@ export function LegalTableOfContents({
     return () => observer.disconnect();
   }, [items]);
 
+  useEffect(() => {
+    if (!isMobileOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMobileOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isMobileOpen]);
+
   const handleScrollTo = (id: string, e: React.MouseEvent) => {
     e.preventDefault();
     const el = document.getElementById(id);
@@ -71,13 +88,14 @@ export function LegalTableOfContents({
 
   return (
     <>
-      {/* Mobile Drawer (Visible on < lg screens) */}
-      <div className="lg:hidden mb-6 rounded-xl border border-slate-200 bg-white shadow-xs">
+      {/* Mobile Pinned Trigger + Floating Sliding Container (Visible on < lg screens) */}
+      <div className="lg:hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-xs">
         <button
           type="button"
           onClick={() => setIsMobileOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between p-3.5 text-left transition-colors hover:bg-slate-50/70"
+          className="flex w-full items-center justify-between px-3 py-2 sm:p-3 text-left transition-colors hover:bg-slate-50/70 cursor-pointer"
           aria-expanded={isMobileOpen}
+          aria-haspopup="dialog"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
@@ -98,36 +116,89 @@ export function LegalTableOfContents({
             }`}
           />
         </button>
-
-        {isMobileOpen && (
-          <div className="border-t border-slate-100 p-2.5 max-h-72 overflow-y-auto space-y-1">
-            {items.map((item) => {
-              const isActive = activeId === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href={`#${item.id}`}
-                  onClick={(e) => handleScrollTo(item.id, e)}
-                  className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
-                    isActive
-                      ? "bg-slate-900 text-white font-bold"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
-                  }`}
-                >
-                  <span
-                    className={`shrink-0 text-[10px] font-mono ${
-                      isActive ? "text-slate-300" : "text-slate-400"
-                    }`}
-                  >
-                    {item.number}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                </a>
-              );
-            })}
-          </div>
-        )}
       </div>
+
+      {mounted &&
+        createPortal(
+          <AnimatePresence>
+            {isMobileOpen && (
+              <>
+                <motion.div
+                  key="legal-toc-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => setIsMobileOpen(false)}
+                  aria-hidden="true"
+                  className="fixed inset-0 z-40 lg:hidden bg-slate-950/20 backdrop-blur-[2px]"
+                />
+
+                <motion.div
+                  key="legal-toc-sheet"
+                  role="dialog"
+                  aria-label={title}
+                  initial={{ opacity: 0, x: -24 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -20 }}
+                  transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                  className="fixed inset-x-3 top-[120px] sm:top-[132px] z-[45] lg:hidden rounded-2xl border border-slate-200/90 bg-white/95 backdrop-blur-xl shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] max-h-[calc(100dvh-8.5rem)] flex flex-col overflow-hidden"
+                >
+                  <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <ListOrdered className="h-3.5 w-3.5 text-slate-600" />
+                      <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-700">
+                        {title}
+                      </span>
+                      <span className="text-[10.5px] font-medium text-slate-400">
+                        ({items.length})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsMobileOpen(false)}
+                      aria-label="Close table of contents"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <nav
+                    aria-label="Table of contents"
+                    className="p-2 overflow-y-auto space-y-0.5"
+                  >
+                    {items.map((item) => {
+                      const isActive = activeId === item.id;
+                      return (
+                        <a
+                          key={item.id}
+                          href={`#${item.id}`}
+                          onClick={(e) => handleScrollTo(item.id, e)}
+                          className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-[12.5px] leading-snug transition-colors ${
+                            isActive
+                              ? "bg-slate-900 text-white font-semibold"
+                              : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
+                          }`}
+                        >
+                          <span
+                            className={`shrink-0 text-[10.5px] font-mono ${
+                              isActive ? "text-slate-300" : "text-slate-400"
+                            }`}
+                          >
+                            {item.number}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </a>
+                      );
+                    })}
+                  </nav>
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Desktop Dedicated Container Content (Stationary & Separate from Document Scroll) */}
       <div className="hidden lg:flex lg:flex-col h-full justify-between">

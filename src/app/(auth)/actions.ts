@@ -20,6 +20,13 @@ import {
   stampServerDeviceSession,
   verifyRecoveryGrantToken,
 } from "@/lib/security/session-lock";
+import {
+  checkAuthRateLimit,
+  clearAuthRateLimit,
+  formatCooldownDuration,
+  getRateLimitCookieName,
+  recordFailedAuthAttempt,
+} from "@/lib/security/rate-limit";
 import { parseJwtPayload } from "@/lib/supabase/jwt";
 import {
   createServerSupabaseClient,
@@ -577,6 +584,7 @@ export async function signInWithEmailPasswordAction(input: {
 }): Promise<{
   ok: boolean;
   needsEmailVerification?: boolean;
+  retryAfterSeconds?: number;
   error?: string;
 }> {
   const parsedEmail = emailSchema.safeParse(input.email);
@@ -598,6 +606,24 @@ export async function signInWithEmailPasswordAction(input: {
       ok: false,
       error:
         parsedSignIn.error.issues[0]?.message || "Invalid email or password.",
+    };
+  }
+
+  const [cookieStore, reqHeaders] = await Promise.all([cookies(), headers()]);
+  const rlCookieName = getRateLimitCookieName("signin");
+  const rlCookieVal = cookieStore.get(rlCookieName)?.value ?? null;
+
+  const limitStatus = await checkAuthRateLimit({
+    scope: "signin",
+    identifier: parsedEmail.data,
+    cookieValue: rlCookieVal,
+    requestHeaders: reqHeaders,
+  });
+  if (limitStatus.blocked) {
+    return {
+      ok: false,
+      retryAfterSeconds: limitStatus.retryAfterSeconds,
+      error: `Too many failed sign-in attempts. Please try again in ${formatCooldownDuration(limitStatus.retryAfterSeconds)}.`,
     };
   }
 
@@ -626,8 +652,35 @@ export async function signInWithEmailPasswordAction(input: {
           "Please verify your 6-digit email code to finish activating your account.",
       };
     }
-    return { ok: false, error: "Invalid email or password." };
+
+    const afterFail = await recordFailedAuthAttempt({
+      scope: "signin",
+      identifier: parsedEmail.data,
+      cookieValue: rlCookieVal,
+      cookiesApi: cookieStore,
+      requestHeaders: reqHeaders,
+    });
+    if (afterFail.blocked) {
+      return {
+        ok: false,
+        retryAfterSeconds: afterFail.retryAfterSeconds,
+        error: `Too many failed sign-in attempts. Please wait ${formatCooldownDuration(afterFail.retryAfterSeconds)} before trying again.`,
+      };
+    }
+
+    const suffix =
+      afterFail.attemptsRemaining <= 2
+        ? ` (${afterFail.attemptsRemaining} ${afterFail.attemptsRemaining === 1 ? "attempt" : "attempts"} remaining)`
+        : "";
+    return { ok: false, error: `Invalid email or password.${suffix}` };
   }
+
+  await clearAuthRateLimit({
+    scope: "signin",
+    identifier: parsedEmail.data,
+    cookiesApi: cookieStore,
+    requestHeaders: reqHeaders,
+  });
 
   const identityCheck = checkVerifiedStudentIdentity(data.user);
   if (!identityCheck.ok) {

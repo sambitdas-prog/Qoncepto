@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SingleSessionGuard } from "@/components/auth/SingleSessionGuard";
 import { StudentWorkspaceFrame } from "@/components/dashboard/StudentWorkspaceFrame";
+import { FloatingNavMenu } from "@/components/notes/FloatingNavMenu";
 import { StudentProfileProvider } from "@/components/profile/StudentProfileContext";
+import { AppThemeProvider } from "@/components/theme/AppThemeProvider";
 import { getStudentBatchUpdates } from "@/lib/academic/batch-updates";
+import { getStudentSemesterProgressSnapshot } from "@/lib/academic/progress-server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
 import {
   getCurriculumSubjectsWithNotes,
@@ -48,8 +51,15 @@ export default async function StudentLayout({
     subjects
   );
 
+  const initialProgress = await getStudentSemesterProgressSnapshot(
+    user.id,
+    subjects,
+    batchUpdates.hasSemesterBatch
+  );
+
   return (
-    <StudentProfileProvider
+    <AppThemeProvider>
+      <StudentProfileProvider
       student={{
         id: user.id,
         fullName: user.fullName,
@@ -65,8 +75,10 @@ export default async function StudentLayout({
       }}
       academic={context}
       subjects={subjects}
+      initialProgress={initialProgress}
     >
       <SingleSessionGuard />
+      <FloatingNavMenu />
       <StudentWorkspaceFrame
         studentName={user.fullName}
         firstName={user.firstName}
@@ -84,5 +96,6 @@ export default async function StudentLayout({
         {children}
       </StudentWorkspaceFrame>
     </StudentProfileProvider>
+    </AppThemeProvider>
   );
 }

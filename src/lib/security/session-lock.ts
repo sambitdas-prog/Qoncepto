@@ -43,7 +43,7 @@ const globalForServerSigning = globalThis as unknown as {
  * (recovery grants, feedback cooldowns). Never falls back to a public key or
  * hardcoded constant.
  */
-function getServerCookieSigningSecret(): string {
+export function getServerCookieSigningSecret(): string {
   const configured =
     process.env.DRM_SIGNING_SECRET?.trim() ||
     process.env.MEDIA_SIGNING_SECRET?.trim() ||

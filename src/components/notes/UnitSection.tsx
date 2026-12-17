@@ -10,6 +10,7 @@ export type NoteUnit = {
   syllabus_text: string | null;
   important_topics: string[] | null;
   thumbnail_url?: string | null;
+  has_pdf?: boolean;
 };
 
 export type Topic = {
