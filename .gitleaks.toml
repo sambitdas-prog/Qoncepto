@@ -5,13 +5,9 @@ title = "Qoncepto Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Allow safe non-secret templates, lockfiles, and exact deterministic unit-test dummy secrets"
+description = "Allow safe non-secret templates and lockfiles"
 paths = [
   '''^\.env\.example$''',
   '''^package-lock\.json$''',
   '''^public/pdfjs/.*$''',
-]
-regexes = [
-  '''^test-secret-0123456789abcdef0123456789$''',
-  '''^a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef$''',
 ]
