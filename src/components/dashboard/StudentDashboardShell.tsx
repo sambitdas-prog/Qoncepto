@@ -478,7 +478,7 @@ function StudentDashboardContent({
     return (
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="shrink-0 pb-2.5 sm:pb-3">
-          <div className="flex items-baseline justify-between gap-3 lg:min-h-[32px] lg:items-center lg:pr-[140px]">
+          <div className="flex items-baseline justify-between gap-3 lg:min-h-[42px] lg:items-center lg:pr-[168px]">
             <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
               Video Lectures
             </h2>
@@ -512,7 +512,7 @@ function StudentDashboardContent({
     return (
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="shrink-0 pb-2.5 sm:pb-3">
-          <div className="flex items-baseline justify-between gap-3 lg:min-h-[32px] lg:items-center lg:pr-[140px]">
+          <div className="flex items-baseline justify-between gap-3 lg:min-h-[42px] lg:items-center lg:pr-[168px]">
             <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
               {meta.heading}
             </h2>

@@ -213,7 +213,7 @@ export function FreeLibrarySection({
       {/* STATIC (NON-SCROLLABLE) TOP BAR: Title, Search, Semester Pills */}
       <div className="relative z-20 shrink-0 pb-2">
         {/* Row 1: Title + Desktop Subject Count / Phone Semester Selector Dropdown */}
-        <div className="flex items-center justify-between gap-2 lg:min-h-[32px] lg:pr-[140px]">
+        <div className="flex items-center justify-between gap-2 lg:min-h-[42px] lg:pr-[168px]">
           <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight truncate">
             {isNotes ? "Semester Notes" : "Previous Year Questions"}
           </h2>

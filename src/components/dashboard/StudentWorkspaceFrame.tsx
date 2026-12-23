@@ -893,7 +893,7 @@ function StudentWorkspaceFrameInner({
           className={
             hasTopBackHeader
               ? "flex items-center justify-between gap-4 shrink-0 mb-2.5"
-              : "hidden lg:flex items-center gap-2 lg:absolute lg:right-6 lg:top-4 z-30"
+              : "hidden lg:flex items-center gap-2 lg:absolute lg:right-7 lg:top-6 z-30"
           }
         >
           {subpageNav ? (
@@ -916,9 +916,9 @@ function StudentWorkspaceFrameInner({
           ) : null}
 
           {/* Desktop Theme Switcher + Notification Bell + Swipe Right-Rail Toggle */}
-          <div className="relative hidden lg:flex items-center gap-2 shrink-0">
+          <div className="relative hidden lg:flex items-center gap-2.5 shrink-0">
             <ThemeToggleButton
-              size="sm"
+              size="md"
               onBeforeToggle={() => setBellOpen(false)}
             />
 
@@ -927,9 +927,9 @@ function StudentWorkspaceFrameInner({
               onClick={() => setBellOpen((v) => !v)}
               aria-label="Notifications"
               aria-expanded={bellOpen}
-              className="relative h-9 w-9 rounded-[11px] bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.09] hover:border-slate-300 dark:hover:border-white/20 flex items-center justify-center text-[#171B2A] dark:text-slate-200 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer"
+              className="relative h-[42px] w-[42px] rounded-[12px] bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.09] hover:border-slate-300 dark:hover:border-white/20 flex items-center justify-center text-[#171B2A] dark:text-slate-200 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer"
             >
-              <Bell className="h-[16px] w-[16px]" />
+              <Bell className="h-[18px] w-[18px]" />
               {realtimeUpdates.length > 0 && (
                 <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-rose-500 text-white font-mono text-[9.5px] font-bold flex items-center justify-center">
                   {realtimeUpdates.length}
@@ -945,16 +945,16 @@ function StudentWorkspaceFrameInner({
               }
               aria-expanded={rightRailOpen}
               title={rightRailOpen ? "Hide side panel" : "Show side panel"}
-              className={`h-9 w-9 rounded-[11px] border flex items-center justify-center shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer ${
+              className={`h-[42px] w-[42px] rounded-[12px] border flex items-center justify-center shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer ${
                 rightRailOpen
                   ? "bg-[#FFFBEB] dark:bg-amber-500/15 border-amber-300/80 dark:border-amber-400/35 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/20"
                   : "bg-white dark:bg-[#161C26] border-[#E2E8F0] dark:border-white/[0.09] text-[#64748B] dark:text-slate-300 hover:text-[#171B2A] dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20"
               }`}
             >
               {rightRailOpen ? (
-                <PanelRightClose className="h-[16px] w-[16px]" />
+                <PanelRightClose className="h-[18px] w-[18px]" />
               ) : (
-                <PanelRightOpen className="h-[16px] w-[16px]" />
+                <PanelRightOpen className="h-[18px] w-[18px]" />
               )}
             </button>
 
@@ -1061,7 +1061,7 @@ function StudentWorkspaceFrameInner({
                 className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain -mx-4 sm:-mx-5 lg:-mx-7 px-4 sm:px-5 lg:px-7 pb-4 sm:pb-6 flex flex-col"
               >
                 {/* Greeting Header scrolls away until My Courses / Explore Courses sticks at top */}
-                <div className="shrink-0 pt-0.5 pb-3.5 sm:pb-5 lg:pb-6 lg:pr-[140px]">
+                <div className="shrink-0 pt-0.5 pb-3.5 sm:pb-5 lg:pb-6 lg:pr-[168px]">
                   <h1 className="text-[21px] font-semibold tracking-[-0.02em] text-[#171B2A] dark:text-slate-100 leading-tight flex items-center gap-2">
                     <span className="truncate">Hello {liveFirstName}</span>
                     <span aria-hidden="true" className="shrink-0">
