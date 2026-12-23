@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 export type StudentAcademicContext = {
@@ -41,6 +42,7 @@ export type CurriculumSubject = {
   subject_type: string;
   description: string | null;
   noteUnitsCount: number;
+  semesterNumber?: number;
 };
 
 /**
@@ -433,7 +435,8 @@ export const getCurriculumSubjectsWithNotes = cache(
     const noteUnitCount = new Map<string, number>();
 
     if (subjectIds.length > 0) {
-      const { data: noteRows } = await supabase
+      const unitsClient = createAdminSupabaseClient() ?? supabase;
+      const { data: noteRows } = await unitsClient
         .from("subject_note_units")
         .select("subject_id")
         .in("subject_id", subjectIds)

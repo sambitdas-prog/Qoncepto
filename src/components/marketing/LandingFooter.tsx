@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, ArrowUp } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
+import { CopyrightYear } from "@/components/brand/CopyrightYear";
 import { PLATFORM_INFO, POLICY_BRANCHES } from "@/lib/legal/navigation";
 
 const SPRING = { type: "spring" as const, stiffness: 300, damping: 25 };
@@ -149,8 +150,7 @@ export function LandingFooter() {
           {/* Clean Copyright Strip */}
           <div className="mt-12 pt-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-[12px] text-[#64748B]">
             <p>
-              © {new Date().getFullYear()} {PLATFORM_INFO.name}. All rights
-              reserved.
+              © <CopyrightYear /> {PLATFORM_INFO.name}. All rights reserved.
             </p>
             <p className="font-mono text-[11px] tabular-nums">
               {PLATFORM_INFO.domain} · MAKAUT &amp; AICTE Curricular Workspace

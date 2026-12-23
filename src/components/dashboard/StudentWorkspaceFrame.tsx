@@ -2,7 +2,9 @@
 
 import {
   Suspense,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -35,6 +37,7 @@ import { Logo } from "@/components/brand/Logo";
 import { useOptionalStudentProfile } from "@/components/profile/StudentProfileContext";
 import { ThemeToggleButton } from "@/components/theme/ThemeToggleButton";
 import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
+import { formatDisplayPhoneNumber } from "@/lib/validation/auth";
 import { performStudentSignOut } from "@/lib/auth/client-signout";
 import {
   formatRelativeTime,
@@ -85,7 +88,7 @@ const PRIMARY_NAV_ITEMS: ReadonlyArray<{
     id: "courses",
     label: "My Courses",
     shortLabel: "Courses",
-    href: "/app/dashboard",
+    href: "/app/dashboard?tab=courses",
     icon: FolderKanban,
     accentColor: "text-amber-600",
   },
@@ -182,6 +185,9 @@ const SPRING_SNAPPY = { type: "spring" as const, stiffness: 360, damping: 28 };
 // 2. Chapter Video Playlist: /app/subjects/<id>/videos/<unitNumber>
 // 3. Video Watch Player: /app/subjects/<id>/videos/<unitNumber>/<topicId>
 const NOTES_READER_RE = /^\/app\/subjects\/[^/]+\/notes\/[^/]+$/;
+const SHORT_NOTES_READER_RE = /^\/app\/subjects\/[^/]+\/short-notes\/[^/]+$/;
+const PPT_READER_RE = /^\/app\/subjects\/[^/]+\/ppts\/[^/]+\/[^/]+$/;
+const PYQ_READER_RE = /^\/app\/subjects\/[^/]+\/pyqs\/[^/]+$/;
 const VIDEO_PLAYLIST_RE = /^\/app\/subjects\/[^/]+\/videos\/[^/]+$/;
 const VIDEO_PLAYER_RE = /^\/app\/subjects\/[^/]+\/videos\/[^/]+\/[^/]+$/;
 
@@ -197,13 +203,18 @@ function formatInitials(name: string): string {
 
 function resolveActiveTab(
   pathname: string,
-  tabParam: string | null
+  tabParam: string | null,
+  hasPurchasedCourses: boolean
 ): WorkspaceNavTab {
   if (/^\/app\/subjects\/[^/]+\/notes/.test(pathname)) return "notes";
+  if (/^\/app\/subjects\/[^/]+\/short-notes/.test(pathname)) return "short-notes";
+  if (/^\/app\/subjects\/[^/]+\/ppts/.test(pathname)) return "ppts";
+  if (/^\/app\/subjects\/[^/]+\/pyqs/.test(pathname)) return "pyqs";
   if (/^\/app\/subjects\/[^/]+\/videos/.test(pathname)) return "videos";
   if (/^\/app\/subjects\/[^/]+$/.test(pathname)) return "courses";
 
   if (
+    tabParam === "courses" ||
     tabParam === "notes" ||
     tabParam === "videos" ||
     tabParam === "pyqs" ||
@@ -215,27 +226,40 @@ function resolveActiveTab(
   ) {
     return tabParam;
   }
-  return "courses";
+  return hasPurchasedCourses ? "courses" : "explore";
 }
 
 function resolveSubpageNav(
   pathname: string,
   subjects: CurriculumSubject[]
 ): { backHref: string; backLabel: string } | null {
-  const videosChaptersMatch = pathname.match(/^\/app\/subjects\/([^/]+)\/videos$/);
-  if (videosChaptersMatch) {
-    const [, subjectId] = videosChaptersMatch;
-    const subj = subjects.find((s) => s.id === subjectId);
+  const pptsUnitMatch = pathname.match(/^\/app\/subjects\/([^/]+)\/ppts\/[^/]+$/);
+  if (pptsUnitMatch) {
+    const [, subjectId] = pptsUnitMatch;
     return {
-      backHref: `/app/subjects/${subjectId}`,
-      backLabel: subj ? subj.name : "Subject",
+      backHref: `/app/subjects/${subjectId}/ppts`,
+      backLabel: "Teacher PPTs",
     };
   }
 
-  const notesChaptersMatch = pathname.match(/^\/app\/subjects\/([^/]+)\/notes$/);
-  if (notesChaptersMatch) {
-    const [, subjectId] = notesChaptersMatch;
+  const subjectSectionMatch = pathname.match(
+    /^\/app\/subjects\/([^/]+)\/(videos|notes|short-notes|ppts|pyqs)$/
+  );
+  if (subjectSectionMatch) {
+    const [, subjectId, section] = subjectSectionMatch;
     const subj = subjects.find((s) => s.id === subjectId);
+    if (!subj && section === "notes") {
+      return {
+        backHref: "/app/dashboard?tab=notes",
+        backLabel: "Semester Notes",
+      };
+    }
+    if (!subj && section === "pyqs") {
+      return {
+        backHref: "/app/dashboard?tab=pyqs",
+        backLabel: "PYQs",
+      };
+    }
     return {
       backHref: `/app/subjects/${subjectId}`,
       backLabel: subj ? subj.name : "Subject",
@@ -276,22 +300,46 @@ function StudentWorkspaceFrameInner({
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [rightRailOpen, setRightRailOpen] = useState(false);
+  const greetingScrollRef = useRef<HTMLDivElement>(null);
+
+  // Auto-dismiss mobile/desktop floating overlays whenever the route changes
+  useEffect(() => {
+    queueMicrotask(() => {
+      setBellOpen(false);
+      setAvatarMenuOpen(false);
+    });
+  }, [pathname]);
 
   const isStandaloneReaderOrPlayer =
     NOTES_READER_RE.test(pathname) ||
+    SHORT_NOTES_READER_RE.test(pathname) ||
+    PPT_READER_RE.test(pathname) ||
+    PYQ_READER_RE.test(pathname) ||
     VIDEO_PLAYLIST_RE.test(pathname) ||
     VIDEO_PLAYER_RE.test(pathname);
 
-  const activeTab = resolveActiveTab(pathname, searchParams.get("tab"));
+  const hasPurchasedCourses = subjects.length > 0 || hasPurchasedBatch;
+  const activeTab = resolveActiveTab(
+    pathname,
+    searchParams.get("tab"),
+    hasPurchasedCourses
+  );
+
+  // Reset sticky-collapse scroll container to top when switching between My Courses & Explore
+  useEffect(() => {
+    greetingScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
   const subpageNav = useMemo(
     () => resolveSubpageNav(pathname, subjects),
     [pathname, subjects]
   );
 
   const liveName = profile?.studentName || studentName;
-  const liveFirstName = profile?.firstName || firstName;
+  const liveFirstName =
+    profile?.studentName?.trim().split(/\s+/)[0] || firstName || "Student";
   const liveAvatarUrl = profile !== null ? profile.avatarUrl : avatarUrl;
   const liveEmail = profile?.student.email || studentEmail;
+  const livePhone = formatDisplayPhoneNumber(profile?.student.phone);
   const initials = formatInitials(liveName);
   const avatarColorClass = getStudentAvatarColorClass(
     profile?.student.id || liveEmail || liveName
@@ -358,6 +406,18 @@ function StudentWorkspaceFrameInner({
   };
 
   const isSettingsView = activeTab === "settings";
+  const showGreetingHeader =
+    pathname === "/app/dashboard" &&
+    !subpageNav &&
+    (activeTab === "courses" || activeTab === "explore");
+  const isFixedHeaderView =
+    pathname === "/app/dashboard" &&
+    (activeTab === "notes" ||
+      activeTab === "pyqs" ||
+      activeTab === "videos" ||
+      activeTab === "ppts" ||
+      activeTab === "short-notes");
+  const hasTopBackHeader = Boolean(subpageNav || isSettingsView);
 
   // Switch `/app/dashboard` query tabs purely on the client (< 1 ms, zero server round-trips)
   // when already on `/app/dashboard`; let Next.js `<Link>` handle cross-route navigation normally.
@@ -367,6 +427,7 @@ function StudentWorkspaceFrameInner({
   ) => {
     if (
       pathname !== "/app/dashboard" ||
+      window.location.pathname !== "/app/dashboard" ||
       e.metaKey ||
       e.ctrlKey ||
       e.shiftKey ||
@@ -823,15 +884,17 @@ function StudentWorkspaceFrameInner({
       {/* COLUMN 2 (Center): Floating Main Body hosting ALL Workspace Pages*/}
       {/* ================================================================ */}
       <main
-        className={`no-scrollbar relative flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain lg:overflow-visible bg-[#F8FAFC] dark:bg-[#11151C] mx-2.5 mb-3 sm:mx-5 sm:mb-5 lg:ml-0 lg:my-5 rounded-[22px] sm:rounded-[24px] lg:rounded-[28px] border border-[#E2E8F0]/90 dark:border-white/[0.07] shadow-[0_12px_36px_-14px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.6)] px-3.5 pt-4 pb-3 sm:p-6 lg:p-7 flex flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          rightRailOpen ? "lg:mr-0" : "lg:mr-6"
+        className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[#F8FAFC] dark:bg-[#11151C] mx-2.5 mb-2.5 sm:mx-5 sm:mb-4 lg:ml-0 lg:my-4 rounded-[20px] sm:rounded-[24px] lg:rounded-[26px] border border-[#E2E8F0]/90 dark:border-white/[0.07] shadow-[0_12px_36px_-14px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.6)] px-4 pt-3.5 pb-2.5 sm:px-5 sm:pt-4 sm:pb-4 lg:px-7 lg:pt-6 lg:pb-5 flex flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          rightRailOpen ? "lg:mr-0" : "lg:mr-5"
         }`}
       >
-        {/* Persistent Top Header inside the Floating Body */}
+        {/* Top Header / Floating Desktop Utility Controls */}
         <div
-          className={`flex items-center justify-between gap-4 shrink-0 ${
-            subpageNav || isSettingsView ? "mb-3" : "mb-4"
-          }`}
+          className={
+            hasTopBackHeader
+              ? "flex items-center justify-between gap-4 shrink-0 mb-2.5"
+              : "hidden lg:flex items-center gap-2 lg:absolute lg:right-6 lg:top-4 z-30"
+          }
         >
           {subpageNav ? (
             <Link
@@ -850,27 +913,12 @@ function StudentWorkspaceFrameInner({
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Back</span>
             </Link>
-          ) : (
-            <div className="min-w-0">
-              <h1 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.02em] text-[#171B2A] dark:text-slate-100 leading-tight flex items-center gap-2">
-                <span className="truncate">Hello {liveFirstName}</span>
-                <span
-                  aria-hidden="true"
-                  className="inline-block origin-bottom-right"
-                >
-                  👋
-                </span>
-              </h1>
-              <p className="mt-0.5 text-[12.5px] text-[#64748B] dark:text-slate-400 leading-snug">
-                Let&apos;s continue your preparation from here.
-              </p>
-            </div>
-          )}
+          ) : null}
 
           {/* Desktop Theme Switcher + Notification Bell + Swipe Right-Rail Toggle */}
           <div className="relative hidden lg:flex items-center gap-2 shrink-0">
             <ThemeToggleButton
-              size="md"
+              size="sm"
               onBeforeToggle={() => setBellOpen(false)}
             />
 
@@ -879,9 +927,9 @@ function StudentWorkspaceFrameInner({
               onClick={() => setBellOpen((v) => !v)}
               aria-label="Notifications"
               aria-expanded={bellOpen}
-              className="relative h-[42px] w-[42px] rounded-[12px] bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.09] hover:border-slate-300 dark:hover:border-white/20 flex items-center justify-center text-[#171B2A] dark:text-slate-200 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer"
+              className="relative h-9 w-9 rounded-[11px] bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.09] hover:border-slate-300 dark:hover:border-white/20 flex items-center justify-center text-[#171B2A] dark:text-slate-200 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer"
             >
-              <Bell className="h-[18px] w-[18px]" />
+              <Bell className="h-[16px] w-[16px]" />
               {realtimeUpdates.length > 0 && (
                 <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-rose-500 text-white font-mono text-[9.5px] font-bold flex items-center justify-center">
                   {realtimeUpdates.length}
@@ -897,16 +945,16 @@ function StudentWorkspaceFrameInner({
               }
               aria-expanded={rightRailOpen}
               title={rightRailOpen ? "Hide side panel" : "Show side panel"}
-              className={`h-[42px] w-[42px] rounded-[12px] border flex items-center justify-center shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer ${
+              className={`h-9 w-9 rounded-[11px] border flex items-center justify-center shadow-[0_2px_10px_-2px_rgba(15,23,42,0.04)] dark:shadow-none transition-colors cursor-pointer ${
                 rightRailOpen
                   ? "bg-[#FFFBEB] dark:bg-amber-500/15 border-amber-300/80 dark:border-amber-400/35 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/20"
                   : "bg-white dark:bg-[#161C26] border-[#E2E8F0] dark:border-white/[0.09] text-[#64748B] dark:text-slate-300 hover:text-[#171B2A] dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20"
               }`}
             >
               {rightRailOpen ? (
-                <PanelRightClose className="h-[18px] w-[18px]" />
+                <PanelRightClose className="h-[16px] w-[16px]" />
               ) : (
-                <PanelRightOpen className="h-[18px] w-[18px]" />
+                <PanelRightOpen className="h-[16px] w-[16px]" />
               )}
             </button>
 
@@ -968,46 +1016,85 @@ function StudentWorkspaceFrameInner({
           </div>
         </div>
 
-        {/* Mobile / Tablet Compact Horizontal Navigation Strip (hidden on Settings & subject subpages) */}
-        {!isSettingsView && !subpageNav && (
-          <div className="lg:hidden no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 mb-3.5 shrink-0">
-            {PRIMARY_NAV_ITEMS.map((item) => {
-              const isActive = activeTab === item.id;
-              return (
+        {/* Mobile / Tablet Compact Horizontal Navigation Strip */}
+        {(() => {
+          const mobileNavStrip =
+            !isSettingsView && !subpageNav ? (
+              <div className="lg:hidden no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 mb-3.5 shrink-0">
+                {PRIMARY_NAV_ITEMS.map((item) => {
+                  const isActive = activeTab === item.id;
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      onClick={(e) => handleDashboardLinkClick(item.href, e)}
+                      className={`px-3 py-1 rounded-full text-[11.5px] whitespace-nowrap transition-colors ${
+                        isActive
+                          ? "bg-[#FFFBEB] dark:bg-amber-500/15 border border-amber-300/90 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 font-bold shadow-[0_2px_8px_-2px_rgba(245,158,11,0.2)]"
+                          : "bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.08] text-[#64748B] dark:text-slate-300 font-semibold active:bg-slate-50 dark:active:bg-[#1E2636]"
+                      }`}
+                    >
+                      {item.shortLabel}
+                    </Link>
+                  );
+                })}
                 <Link
-                  key={item.id}
-                  href={item.href}
-                  onClick={(e) => handleDashboardLinkClick(item.href, e)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
-                    isActive
+                  href="/app/dashboard?tab=explore"
+                  onClick={(e) =>
+                    handleDashboardLinkClick("/app/dashboard?tab=explore", e)
+                  }
+                  className={`px-3 py-1 rounded-full text-[11.5px] whitespace-nowrap transition-colors ${
+                    activeTab === "explore"
                       ? "bg-[#FFFBEB] dark:bg-amber-500/15 border border-amber-300/90 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 font-bold shadow-[0_2px_8px_-2px_rgba(245,158,11,0.2)]"
                       : "bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.08] text-[#64748B] dark:text-slate-300 font-semibold active:bg-slate-50 dark:active:bg-[#1E2636]"
                   }`}
                 >
-                  {item.shortLabel}
+                  Explore
                 </Link>
-              );
-            })}
-            <Link
-              href="/app/dashboard?tab=explore"
-              onClick={(e) =>
-                handleDashboardLinkClick("/app/dashboard?tab=explore", e)
-              }
-              className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
-                activeTab === "explore"
-                  ? "bg-[#FFFBEB] dark:bg-amber-500/15 border border-amber-300/90 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 font-bold shadow-[0_2px_8px_-2px_rgba(245,158,11,0.2)]"
-                  : "bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.08] text-[#64748B] dark:text-slate-300 font-semibold active:bg-slate-50 dark:active:bg-[#1E2636]"
-              }`}
-            >
-              Explore
-            </Link>
-          </div>
-        )}
+              </div>
+            ) : null;
 
-        {/* Active Page Content Slot — negative margin + inner padding prevents hover glow/shadow clipping */}
-        <div className="flex-1 lg:min-h-0 flex flex-col lg:overflow-y-auto -mx-2.5 sm:-mx-4 px-2.5 sm:px-4 pt-1.5 pb-4 sm:pt-2 sm:pb-6">
-          {children}
-        </div>
+          if (showGreetingHeader) {
+            return (
+              <div
+                ref={greetingScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain -mx-4 sm:-mx-5 lg:-mx-7 px-4 sm:px-5 lg:px-7 pb-4 sm:pb-6 flex flex-col"
+              >
+                {/* Greeting Header scrolls away until My Courses / Explore Courses sticks at top */}
+                <div className="shrink-0 pt-0.5 pb-3.5 sm:pb-5 lg:pb-6 lg:pr-[140px]">
+                  <h1 className="text-[21px] font-semibold tracking-[-0.02em] text-[#171B2A] dark:text-slate-100 leading-tight flex items-center gap-2">
+                    <span className="truncate">Hello {liveFirstName}</span>
+                    <span aria-hidden="true" className="shrink-0">
+                      👋
+                    </span>
+                  </h1>
+                  <p className="mt-1 text-[12.5px] text-[#64748B] dark:text-slate-400">
+                    Let&apos;s continue your preparation from here.
+                  </p>
+                </div>
+
+                {mobileNavStrip}
+
+                {children}
+              </div>
+            );
+          }
+
+          return (
+            <>
+              {mobileNavStrip}
+              <div
+                className={
+                  isFixedHeaderView
+                    ? "flex-1 min-h-0 flex flex-col overflow-hidden"
+                    : "flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain -mx-2.5 sm:-mx-4 px-2.5 sm:px-4 pt-0.5 pb-4 sm:pb-6"
+                }
+              >
+                {children}
+              </div>
+            </>
+          );
+        })()}
       </main>
 
       {/* ================================================================ */}
@@ -1061,6 +1148,11 @@ function StudentWorkspaceFrameInner({
             <p className="mt-1 text-[12.5px] text-[#64748B] dark:text-slate-400 truncate max-w-full px-2">
               {liveEmail}
             </p>
+            {livePhone && (
+              <p className="mt-0.5 font-mono text-[12px] text-[#64748B] dark:text-slate-400 truncate max-w-full px-2 tabular-nums">
+                {livePhone}
+              </p>
+            )}
           </div>
 
           {/* Real-Time Batch Updates Broadcaster */}

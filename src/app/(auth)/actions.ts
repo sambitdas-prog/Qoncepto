@@ -1,6 +1,7 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
+import type { User } from "@supabase/supabase-js";
 import { PLATFORM_INFO } from "@/lib/legal/navigation";
 import {
   DEVICE_COOKIE_NAME,
@@ -8,6 +9,7 @@ import {
   RECOVERY_GRANT_COOKIE_NAME,
   checkVerifiedStudentIdentity,
   isSupabaseSessionCookieName,
+  isTransientSupabaseAuthError,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import {
@@ -446,32 +448,17 @@ export async function verifyEmailSecurityOnServer(
   return result;
 }
 
-/**
- * Registers the current browser/device as the sole active session for the authenticated
- * user using tamper-proof server-only `app_metadata.active_device_hash` + HttpOnly cookie.
- */
-export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
+async function finalizeDeviceSessionForUser(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  user: User,
+  deviceInfo?: string
+): Promise<{
   ok: boolean;
   deviceToken: string | null;
   replacedPreviousDevice: boolean;
   error?: string;
 }> {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-
-    if (error || !user) {
-      return {
-        ok: false,
-        deviceToken: null,
-        replacedPreviousDevice: false,
-        error: "Session expired.",
-      };
-    }
-
     const identity = checkVerifiedStudentIdentity(user);
     if (!identity.ok) {
       await supabase.auth.signOut({ scope: "local" }).catch(() => {});
@@ -538,6 +525,43 @@ export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
       deviceToken: stamped.deviceToken,
       replacedPreviousDevice: stamped.replacedPreviousDevice,
     };
+  } catch {
+    return {
+      ok: false,
+      deviceToken: null,
+      replacedPreviousDevice: false,
+      error: "Unable to complete secure device registration.",
+    };
+  }
+}
+
+/**
+ * Registers the current browser/device as the sole active session for the authenticated
+ * user using tamper-proof server-only `app_metadata.active_device_hash` + HttpOnly cookie.
+ */
+export async function registerSingleDeviceLogin(deviceInfo?: string): Promise<{
+  ok: boolean;
+  deviceToken: string | null;
+  replacedPreviousDevice: boolean;
+  error?: string;
+}> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error || !user) {
+      return {
+        ok: false,
+        deviceToken: null,
+        replacedPreviousDevice: false,
+        error: "Session expired.",
+      };
+    }
+
+    return await finalizeDeviceSessionForUser(supabase, user, deviceInfo);
   } catch {
     return {
       ok: false,
@@ -653,6 +677,19 @@ export async function signInWithEmailPasswordAction(input: {
       };
     }
 
+    // Never falsely report "Invalid email or password" or burn password attempts
+    // when Supabase Auth hit a transient network error, 5xx/526, or 429 burst limit.
+    if (error && isTransientSupabaseAuthError(error)) {
+      const status = (error as { status?: number }).status;
+      return {
+        ok: false,
+        error:
+          status === 429
+            ? "Too many requests right now. Please wait a few seconds and try again."
+            : "Connection issue while signing in. Please try again in a moment.",
+      };
+    }
+
     const afterFail = await recordFailedAuthAttempt({
       scope: "signin",
       identifier: parsedEmail.data,
@@ -696,7 +733,11 @@ export async function signInWithEmailPasswordAction(input: {
     return { ok: false, error: "Invalid email or password." };
   }
 
-  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  const reg = await finalizeDeviceSessionForUser(
+    supabase,
+    data.user,
+    input.deviceInfo
+  );
   if (!reg.ok) {
     await supabase.auth.signOut({ scope: "local" }).catch(() => {});
     return {
@@ -795,7 +836,11 @@ export async function signUpWithEmailPasswordAction(input: {
       return { ok: true, requiresOtp: true };
     }
 
-    const reg = await registerSingleDeviceLogin(input.deviceInfo);
+    const reg = await finalizeDeviceSessionForUser(
+      supabase,
+      data.user,
+      input.deviceInfo
+    );
     if (!reg.ok) {
       await supabase.auth.signOut({ scope: "local" }).catch(() => {});
       return {
@@ -869,7 +914,11 @@ export async function verifySignUpOtpAction(input: {
     };
   }
 
-  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  const reg = await finalizeDeviceSessionForUser(
+    supabase,
+    data.user,
+    input.deviceInfo
+  );
   if (!reg.ok) {
     await supabase.auth.signOut({ scope: "local" }).catch(() => {});
     return {
@@ -1026,7 +1075,11 @@ export async function verifyPasswordRecoveryOtpAction(input: {
     };
   }
 
-  const reg = await registerSingleDeviceLogin(input.deviceInfo);
+  const reg = await finalizeDeviceSessionForUser(
+    supabase,
+    data.user,
+    input.deviceInfo
+  );
   if (!reg.ok) {
     await supabase.auth.signOut({ scope: "local" }).catch(() => {});
     return {
@@ -1367,7 +1420,7 @@ export async function getSessionHealthAction(): Promise<{
     const cookieStore = await cookies();
     const hasAuthCookie = cookieStore
       .getAll()
-      .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
+      .some((c) => isSupabaseSessionCookieName(c.name));
 
     if (!hasAuthCookie) {
       clearDeviceSessionCookie(cookieStore);
@@ -1381,12 +1434,8 @@ export async function getSessionHealthAction(): Promise<{
     } = await supabase.auth.getUser();
 
     if (error) {
-      // Do NOT kick honest students out on transient 5xx/rate-limit errors
-      const status = (error as { status?: number }).status;
-      if (status && status >= 500) {
-        return { status: "transient_error" };
-      }
-      if (status === 429) {
+      // Do NOT kick honest students out on transient network/5xx/429/refresh-race errors
+      if (isTransientSupabaseAuthError(error)) {
         return { status: "transient_error" };
       }
       clearDeviceSessionCookie(cookieStore);

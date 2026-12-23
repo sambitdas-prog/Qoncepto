@@ -50,6 +50,8 @@ interface SecurePdfCanvasViewerProps {
   jumpRequest?: { page: number; seq: number } | null;
   onActivePageChange?: (pageNumber: number) => void;
   topSlot?: React.ReactNode;
+  maxSheetWidth?: number;
+  showFocusButton?: boolean;
 }
 
 interface PageMeta {
@@ -284,6 +286,8 @@ export function SecurePdfCanvasViewer({
   jumpRequest,
   onActivePageChange,
   topSlot,
+  maxSheetWidth = MAX_SHEET_WIDTH,
+  showFocusButton = true,
 }: SecurePdfCanvasViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { prefs: appPrefs } = useAppPreferences();
@@ -301,10 +305,11 @@ export function SecurePdfCanvasViewer({
   const currentPageRef = useRef(1);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
-  const [sheetWidth, setSheetWidth] = useState(MAX_SHEET_WIDTH);
+  const [sheetWidth, setSheetWidth] = useState(maxSheetWidth);
   const [mobilePagePillVisible, setMobilePagePillVisible] = useState(false);
   const mobilePagePillTimerRef = useRef<number | null>(null);
   const shieldHoldTimerRef = useRef<number | null>(null);
+  const shieldClearTimerRef = useRef<number | null>(null);
   const isShieldedRef = useRef(false);
 
   useEffect(() => {
@@ -327,6 +332,9 @@ export function SecurePdfCanvasViewer({
       if (mobilePagePillTimerRef.current !== null) {
         window.clearTimeout(mobilePagePillTimerRef.current);
       }
+      if (shieldClearTimerRef.current !== null) {
+        window.clearTimeout(shieldClearTimerRef.current);
+      }
     };
   }, []);
 
@@ -336,6 +344,10 @@ export function SecurePdfCanvasViewer({
   const applyShieldNow = useCallback((active: boolean) => {
     const pane = scrollContainerRef.current;
     isShieldedRef.current = active;
+    if (shieldClearTimerRef.current !== null) {
+      window.clearTimeout(shieldClearTimerRef.current);
+      shieldClearTimerRef.current = null;
+    }
     if (!pane) return;
     if (active) {
       pane.style.transition = "none";
@@ -343,6 +355,13 @@ export function SecurePdfCanvasViewer({
     } else {
       pane.style.transition = "filter 160ms ease-out";
       pane.style.filter = "blur(0px)";
+      shieldClearTimerRef.current = window.setTimeout(() => {
+        shieldClearTimerRef.current = null;
+        if (!isShieldedRef.current && scrollContainerRef.current) {
+          scrollContainerRef.current.style.filter = "";
+          scrollContainerRef.current.style.transition = "";
+        }
+      }, 170);
     }
   }, []);
 
@@ -384,14 +403,14 @@ export function SecurePdfCanvasViewer({
         260,
         scrollRootEl.clientWidth - horizontalPadding
       );
-      setSheetWidth(Math.min(available, MAX_SHEET_WIDTH));
+      setSheetWidth(Math.min(available, maxSheetWidth));
     };
 
     updateWidth();
     const observer = new ResizeObserver(updateWidth);
     observer.observe(scrollRootEl);
     return () => observer.disconnect();
-  }, [scrollRootEl, isFocusMode]);
+  }, [scrollRootEl, isFocusMode, maxSheetWidth]);
 
   // Mobile two-finger pinch-to-zoom (60fps GPU scale preview -> crisp PDF.js re-render on release)
   // plus auto-hiding mobile bottom-right page pill reveal on scroll.
@@ -913,7 +932,7 @@ export function SecurePdfCanvasViewer({
               <button
                 type="button"
                 onClick={onReload}
-                className="mt-1 px-4 py-1.5 rounded-full bg-slate-900 dark:bg-[#1E2736] hover:bg-slate-800 dark:hover:bg-[#273347] text-white text-xs font-medium transition-colors cursor-pointer"
+                className="mt-1 px-4 py-1.5 rounded-full bg-[#5B4DFF] hover:bg-[#4636E3] text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 Try again
               </button>
@@ -998,23 +1017,25 @@ export function SecurePdfCanvasViewer({
           />
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleFocusMode}
-          aria-label={isFocusMode ? "Exit focus mode" : "Focus mode"}
-          data-tip={isFocusMode ? "Exit focus mode" : "Focus mode"}
-          className={`${pillBtnClass} ${
-            isFocusMode
-              ? "text-brand-600 dark:text-[#A5B4FC] bg-indigo-50/80 dark:bg-[#5B4DFF]/20"
-              : ""
-          }`}
-        >
-          {isFocusMode ? (
-            <Minimize2 className="h-4 w-4" />
-          ) : (
-            <Maximize2 className="h-4 w-4" />
-          )}
-        </button>
+        {showFocusButton && (
+          <button
+            type="button"
+            onClick={onToggleFocusMode}
+            aria-label={isFocusMode ? "Exit focus mode" : "Focus mode"}
+            data-tip={isFocusMode ? "Exit focus mode" : "Focus mode"}
+            className={`${pillBtnClass} ${
+              isFocusMode
+                ? "text-brand-600 dark:text-[#A5B4FC] bg-indigo-50/80 dark:bg-[#5B4DFF]/20"
+                : ""
+            }`}
+          >
+            {isFocusMode ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+        )}
 
         {/* Hairline Divider */}
         <div className="w-5 h-px bg-slate-200/85 dark:bg-white/10 my-0.5" />

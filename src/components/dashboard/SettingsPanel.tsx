@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Info,
   Loader2,
   Monitor,
   Moon,
@@ -19,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { PurchaseHistoryDrawer } from "./PurchaseHistoryDrawer";
 import {
   deleteStudentAccountAction,
   verifyStudentPasswordForDeleteAction,
@@ -30,6 +32,11 @@ import {
   QUICK_ACCESS_STORAGE_KEY,
   readQuickAccessEnabled,
 } from "@/components/notes/FloatingNavMenu";
+import {
+  THEME_BUTTON_CHANGE_EVENT,
+  THEME_BUTTON_STORAGE_KEY,
+  readThemeButtonEnabled,
+} from "@/components/theme/ThemeToggleButton";
 import {
   useAppTheme,
   type AppThemeMode,
@@ -43,7 +50,7 @@ import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
 type DeleteStep = "password" | "confirm";
 
-const APP_VERSION = "v0.1.0";
+const APP_VERSION = `v${process.env.NEXT_PUBLIC_APP_VERSION || "0.1.0"}`;
 
 const APPEARANCE_OPTIONS: ReadonlyArray<{
   mode: AppThemeMode;
@@ -138,11 +145,169 @@ function SettingSwitch({
   );
 }
 
-const ROW_CARD_CLASS =
-  "rounded-[16px] bg-white dark:bg-[#161C26] border border-slate-200/85 dark:border-white/[0.08] px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.05)] dark:shadow-none flex items-center justify-between gap-3";
-
 const ROW_TITLE_CLASS =
   "text-[13.5px] sm:text-[14px] font-bold tracking-[-0.015em] text-[#171B2A] dark:text-slate-100 leading-snug min-w-0 truncate";
+
+function SettingRowCard({
+  id,
+  title,
+  description,
+  badge,
+  control,
+  extra,
+  danger = false,
+  tooltipPlacement = "top",
+  hoveredId,
+  tappedId,
+  onHoverChange,
+  onToggleTap,
+  onRowClick,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  badge?: ReactNode;
+  control: ReactNode;
+  extra?: ReactNode;
+  danger?: boolean;
+  tooltipPlacement?: "top" | "bottom";
+  hoveredId: string | null;
+  tappedId: string | null;
+  onHoverChange: (nextId: string | null) => void;
+  onToggleTap: (id: string) => void;
+  onRowClick?: () => void;
+}) {
+  const showDesktopTooltip = hoveredId === id;
+  const showMobileHint = tappedId === id;
+
+  return (
+    <section
+      role={onRowClick ? "button" : undefined}
+      tabIndex={onRowClick ? 0 : undefined}
+      onClick={onRowClick}
+      onKeyDown={
+        onRowClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onRowClick();
+              }
+            }
+          : undefined
+      }
+      onMouseEnter={() => {
+        if (
+          typeof window !== "undefined" &&
+          window.matchMedia("(hover: hover)").matches
+        ) {
+          onHoverChange(id);
+        }
+      }}
+      onMouseLeave={() => {
+        if (hoveredId === id) onHoverChange(null);
+      }}
+      className={`relative rounded-[16px] bg-white dark:bg-[#161C26] border px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.05)] dark:shadow-none transition-all ${
+        onRowClick
+          ? "cursor-pointer hover:bg-slate-50/70 dark:hover:bg-[#1B2230] active:scale-[0.995] touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B4DFF]/35"
+          : ""
+      } ${
+        danger
+          ? "border-rose-200/75 dark:border-rose-500/25 hover:border-rose-300/90 dark:hover:border-rose-400/40"
+          : "border-slate-200/85 dark:border-white/[0.08] hover:border-slate-300/90 dark:hover:border-white/[0.15]"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <h2
+            onClick={
+              onRowClick
+                ? undefined
+                : () => {
+                    if (
+                      typeof window !== "undefined" &&
+                      !window.matchMedia("(hover: hover)").matches
+                    ) {
+                      onToggleTap(id);
+                    }
+                  }
+            }
+            className={ROW_TITLE_CLASS}
+          >
+            {title}
+          </h2>
+          {badge}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTap(id);
+            }}
+            aria-label={`About ${title}`}
+            aria-expanded={showMobileHint}
+            className={`sm:hidden inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer touch-manipulation ${
+              showMobileHint
+                ? "bg-[#EEF2FF] dark:bg-[#5B4DFF]/20 text-[#5B4DFF] dark:text-[#A5B4FC]"
+                : "text-slate-400 dark:text-slate-500 active:text-[#5B4DFF]"
+            }`}
+          >
+            <Info className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {control}
+      </div>
+
+      {extra}
+
+      {/* Phone / Touch: Subtle inline expandable description box (zero overflow) */}
+      <AnimatePresence initial={false}>
+        {showMobileHint && (
+          <motion.div
+            key={`${id}-mobile-hint`}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="sm:hidden overflow-hidden"
+          >
+            <p className="mt-2.5 rounded-[10px] bg-slate-50/95 dark:bg-[#11151C]/90 border border-slate-200/75 dark:border-white/[0.07] px-2.5 py-1.5 text-[11.5px] font-medium leading-snug text-[#475569] dark:text-slate-300">
+              {description}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* PC / Hover: Subtle floating description box (zero layout shift) */}
+      <AnimatePresence>
+        {showDesktopTooltip && (
+          <motion.div
+            key={`${id}-desktop-tip`}
+            role="tooltip"
+            initial={{
+              opacity: 0,
+              y: tooltipPlacement === "top" ? 4 : -4,
+              scale: 0.98,
+            }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{
+              opacity: 0,
+              y: tooltipPlacement === "top" ? 3 : -3,
+              scale: 0.98,
+            }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className={`pointer-events-none hidden sm:block absolute left-4 z-30 max-w-[360px] rounded-[11px] bg-white/95 dark:bg-[#1B2332]/96 backdrop-blur-md border border-slate-200/90 dark:border-white/[0.12] px-3 py-1.5 text-[11.5px] font-medium leading-snug text-[#334155] dark:text-slate-200 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.16)] dark:shadow-[0_14px_30px_-8px_rgba(0,0,0,0.65)] ${
+              tooltipPlacement === "top"
+                ? "bottom-[calc(100%+6px)]"
+                : "top-[calc(100%+6px)]"
+            }`}
+          >
+            {description}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
 
 export function SettingsPanel() {
   const router = useRouter();
@@ -152,7 +317,11 @@ export function SettingsPanel() {
 
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [pdfTintOpen, setPdfTintOpen] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
   const [quickAccessEnabled, setQuickAccessEnabled] = useState(true);
+  const [themeButtonEnabled, setThemeButtonEnabled] = useState(true);
+  const [hoveredSettingId, setHoveredSettingId] = useState<string | null>(null);
+  const [tappedSettingId, setTappedSettingId] = useState<string | null>(null);
 
   // Reset Study Progress state
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -171,14 +340,21 @@ export function SettingsPanel() {
 
   useEffect(() => {
     const syncQuickAccess = () => setQuickAccessEnabled(readQuickAccessEnabled());
-    queueMicrotask(syncQuickAccess);
+    const syncThemeButton = () => setThemeButtonEnabled(readThemeButtonEnabled());
+    queueMicrotask(() => {
+      syncQuickAccess();
+      syncThemeButton();
+    });
     const handleStorage = (e: StorageEvent) => {
       if (e.key === QUICK_ACCESS_STORAGE_KEY) syncQuickAccess();
+      if (e.key === THEME_BUTTON_STORAGE_KEY) syncThemeButton();
     };
     window.addEventListener(QUICK_ACCESS_CHANGE_EVENT, syncQuickAccess);
+    window.addEventListener(THEME_BUTTON_CHANGE_EVENT, syncThemeButton);
     window.addEventListener("storage", handleStorage);
     return () => {
       window.removeEventListener(QUICK_ACCESS_CHANGE_EVENT, syncQuickAccess);
+      window.removeEventListener(THEME_BUTTON_CHANGE_EVENT, syncThemeButton);
       window.removeEventListener("storage", handleStorage);
     };
   }, []);
@@ -194,17 +370,33 @@ export function SettingsPanel() {
     }
   };
 
+  const toggleThemeButton = () => {
+    const next = !themeButtonEnabled;
+    setThemeButtonEnabled(next);
+    try {
+      window.localStorage.setItem(THEME_BUTTON_STORAGE_KEY, String(next));
+      window.dispatchEvent(new Event(THEME_BUTTON_CHANGE_EVENT));
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
+
+  const handleToggleTappedHint = (id: string) => {
+    setTappedSettingId((prev) => (prev === id ? null : id));
+  };
+
   useEffect(() => {
-    if (!appearanceOpen && !pdfTintOpen && !resetModalOpen) return;
+    if (!appearanceOpen && !pdfTintOpen && !resetModalOpen && !billingOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (appearanceOpen) setAppearanceOpen(false);
       if (pdfTintOpen) setPdfTintOpen(false);
+      if (billingOpen) setBillingOpen(false);
       if (resetModalOpen && !resetBusy) setResetModalOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [appearanceOpen, pdfTintOpen, resetModalOpen, resetBusy]);
+  }, [appearanceOpen, pdfTintOpen, billingOpen, resetModalOpen, resetBusy]);
 
   const handleSelectTheme = (nextMode: AppThemeMode) => {
     setAppearanceOpen(false);
@@ -328,93 +520,154 @@ export function SettingsPanel() {
 
   return (
     <div className="flex-1 flex flex-col gap-3 sm:gap-3.5 pb-4 max-w-2xl">
-      <h1 className="text-[20px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
+      <h1 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
         Settings
       </h1>
 
       {/* 1. Appearance [Beta] */}
-      <section className={ROW_CARD_CLASS}>
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className={ROW_TITLE_CLASS}>Appearance</h2>
+      <SettingRowCard
+        id="appearance"
+        title="Appearance"
+        description="Change themes to Light/Dark or, your System Default."
+        tooltipPlacement="bottom"
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        onRowClick={() => setAppearanceOpen(true)}
+        badge={
           <span className="inline-flex items-center rounded-full bg-[#EEF2FF] dark:bg-[#5B4DFF]/20 border border-[#5B4DFF]/20 dark:border-[#5B4DFF]/40 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#5B4DFF] dark:text-[#A5B4FC] leading-none shrink-0">
             Beta
           </span>
-        </div>
+        }
+        control={
+          <span className="shrink-0 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#64748B] dark:text-slate-400">
+            {themeMode === "dark" ? (
+              <Moon className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
+            ) : themeMode === "system" ? (
+              <Monitor className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
+            ) : (
+              <Sun className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+            )}
+            <span>{APPEARANCE_LABELS[themeMode]}</span>
+            <ChevronRight
+              aria-hidden="true"
+              className="h-4 w-4 text-slate-400 dark:text-slate-500 shrink-0"
+            />
+          </span>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={() => setAppearanceOpen(true)}
-          aria-haspopup="dialog"
-          aria-expanded={appearanceOpen}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-slate-200/90 dark:border-white/[0.1] bg-[#F8FAFC] dark:bg-[#1C2432] hover:bg-slate-100 dark:hover:bg-[#232D3E] active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-all cursor-pointer touch-manipulation"
-        >
-          {themeMode === "dark" ? (
-            <Moon className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
-          ) : themeMode === "system" ? (
-            <Monitor className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
-          ) : (
-            <Sun className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-          )}
-          <span>{APPEARANCE_LABELS[themeMode]}</span>
-          <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-        </button>
-      </section>
+      {/* 2. Theme Switcher Button */}
+      <SettingRowCard
+        id="theme-button"
+        title="Theme Quick-Switch button"
+        description="Show or hide the circular quick theme button beside the notification bell."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <SettingSwitch
+            checked={themeButtonEnabled}
+            label="Toggle Theme Switcher Button"
+            onToggle={toggleThemeButton}
+          />
+        }
+      />
 
-      {/* 2. PDF Reading Tint */}
-      <section className={ROW_CARD_CLASS}>
-        <h2 className={ROW_TITLE_CLASS}>PDF Reading Tint</h2>
+      {/* 3. PDF Reading Tint */}
+      <SettingRowCard
+        id="pdf-tint"
+        title="PDF Reading Tint"
+        description="Give your eyes comfort by switching the background colour of your notes to Light, Warm Paper, or Dark Mode."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <button
+            type="button"
+            onClick={() => setPdfTintOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={pdfTintOpen}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-slate-200/90 dark:border-white/[0.1] bg-[#F8FAFC] dark:bg-[#1C2432] hover:bg-slate-100 dark:hover:bg-[#232D3E] active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-all cursor-pointer touch-manipulation"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
+            <span>{PDF_TINT_LABELS[prefs.pdfTint]}</span>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+          </button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={() => setPdfTintOpen(true)}
-          aria-haspopup="dialog"
-          aria-expanded={pdfTintOpen}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-slate-200/90 dark:border-white/[0.1] bg-[#F8FAFC] dark:bg-[#1C2432] hover:bg-slate-100 dark:hover:bg-[#232D3E] active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-all cursor-pointer touch-manipulation"
-        >
-          <BookOpen className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC] shrink-0" />
-          <span>{PDF_TINT_LABELS[prefs.pdfTint]}</span>
-          <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-        </button>
-      </section>
+      {/* 4. Reduce Motion */}
+      <SettingRowCard
+        id="reduce-motion"
+        title="Reduce Motion"
+        description="Minimize page transitions, spring animations, and hover motion effects for old devices."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <SettingSwitch
+            checked={prefs.reduceMotion}
+            label="Toggle Reduce Motion"
+            onToggle={() =>
+              updatePrefs((p) => ({ ...p, reduceMotion: !p.reduceMotion }))
+            }
+          />
+        }
+      />
 
-      {/* 3. Reduce Motion */}
-      <section className={ROW_CARD_CLASS}>
-        <h2 className={ROW_TITLE_CLASS}>Reduce Motion</h2>
-        <SettingSwitch
-          checked={prefs.reduceMotion}
-          label="Toggle Reduce Motion"
-          onToggle={() =>
-            updatePrefs((p) => ({ ...p, reduceMotion: !p.reduceMotion }))
-          }
-        />
-      </section>
+      {/* 5. Quick Access Sidebar */}
+      <SettingRowCard
+        id="quick-access"
+        title="Quick Access Sidebar"
+        description="Show or hide the floating edge menu for fast navigation across pages."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <SettingSwitch
+            checked={quickAccessEnabled}
+            label="Toggle Quick Access Sidebar"
+            onToggle={toggleQuickAccess}
+          />
+        }
+      />
 
-      {/* 4. Quick Access Sidebar */}
-      <section className={ROW_CARD_CLASS}>
-        <h2 className={ROW_TITLE_CLASS}>Quick Access Sidebar</h2>
-        <SettingSwitch
-          checked={quickAccessEnabled}
-          label="Toggle Quick Access Sidebar"
-          onToggle={toggleQuickAccess}
-        />
-      </section>
+      {/* 6. Video Playback Resume */}
+      <SettingRowCard
+        id="video-resume"
+        title="Video Playback Resume"
+        description="Automatically remember and resume lectures from where you paused."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <SettingSwitch
+            checked={prefs.videoResume}
+            label="Toggle Video Playback Resume"
+            onToggle={() =>
+              updatePrefs((p) => ({ ...p, videoResume: !p.videoResume }))
+            }
+          />
+        }
+      />
 
-      {/* 5. Video Playback Resume */}
-      <section className={ROW_CARD_CLASS}>
-        <h2 className={ROW_TITLE_CLASS}>Video Playback Resume</h2>
-        <SettingSwitch
-          checked={prefs.videoResume}
-          label="Toggle Video Playback Resume"
-          onToggle={() =>
-            updatePrefs((p) => ({ ...p, videoResume: !p.videoResume }))
-          }
-        />
-      </section>
-
-      {/* 6. Live Batch Broadcasts (Master Toggle + Category Chips) */}
-      <section className="rounded-[16px] bg-white dark:bg-[#161C26] border border-slate-200/85 dark:border-white/[0.08] px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.05)] dark:shadow-none flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className={ROW_TITLE_CLASS}>Live Batch Broadcasts</h2>
+      {/* 7. Live Batch Broadcasts (Master Toggle + Category Chips) */}
+      <SettingRowCard
+        id="batch-broadcasts"
+        title="Live Batch Broadcasts"
+        description="Receive live alerts when new notes, videos, or PYQs are uploaded."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
           <SettingSwitch
             checked={prefs.broadcasts.enabled}
             label="Toggle Live Batch Broadcasts"
@@ -425,85 +678,120 @@ export function SettingsPanel() {
               }))
             }
           />
-        </div>
+        }
+        extra={
+          prefs.broadcasts.enabled ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
+              {(
+                [
+                  { key: "notes", label: "Chapter Notes" },
+                  { key: "video", label: "Video Lectures" },
+                  { key: "pyqsPpts", label: "PYQs / PPTs" },
+                ] as const
+              ).map((cat) => {
+                const active = prefs.broadcasts[cat.key];
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      updatePrefs((p) => ({
+                        ...p,
+                        broadcasts: {
+                          ...p.broadcasts,
+                          [cat.key]: !p.broadcasts[cat.key],
+                        },
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer touch-manipulation ${
+                      active
+                        ? "bg-[#EEF2FF] dark:bg-[#5B4DFF]/20 border-[#5B4DFF]/35 dark:border-[#5B4DFF]/50 text-[#5B4DFF] dark:text-[#A5B4FC]"
+                        : "bg-slate-50 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {active && <Check className="h-3 w-3 stroke-[2.5]" />}
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null
+        }
+      />
 
-        {prefs.broadcasts.enabled && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
-            {(
-              [
-                { key: "notes", label: "Chapter Notes" },
-                { key: "video", label: "Video Lectures" },
-                { key: "pyqsPpts", label: "PYQs / PPTs" },
-              ] as const
-            ).map((cat) => {
-              const active = prefs.broadcasts[cat.key];
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() =>
-                    updatePrefs((p) => ({
-                      ...p,
-                      broadcasts: {
-                        ...p.broadcasts,
-                        [cat.key]: !p.broadcasts[cat.key],
-                      },
-                    }))
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer touch-manipulation ${
-                    active
-                      ? "bg-[#EEF2FF] dark:bg-[#5B4DFF]/20 border-[#5B4DFF]/35 dark:border-[#5B4DFF]/50 text-[#5B4DFF] dark:text-[#A5B4FC]"
-                      : "bg-slate-50 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-slate-400"
-                  }`}
-                >
-                  {active && <Check className="h-3 w-3 stroke-[2.5]" />}
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {/* 8. Billing & Purchases (Read-Only) */}
+      <SettingRowCard
+        id="purchase-history"
+        title="Billing & Purchases"
+        description="View your active purchased batches, expiry dates, and downloadable payment receipts."
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        onRowClick={() => setBillingOpen(true)}
+        control={
+          <ChevronRight
+            aria-hidden="true"
+            className="h-4 w-4 text-slate-400 dark:text-slate-500 shrink-0"
+          />
+        }
+      />
 
       {/* Sensitive Operations — Reset Study Progress & Delete Account */}
-      <section className="rounded-[16px] bg-white dark:bg-[#161C26] border border-rose-200/75 dark:border-rose-500/25 px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.05)] dark:shadow-none flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className={ROW_TITLE_CLASS}>Reset Study Progress</h2>
-          {resetDoneNotice && (
+      <SettingRowCard
+        id="reset-progress"
+        title="Reset Study Progress"
+        description="Clear all completed notes and lecture checkmarks to start fresh."
+        danger
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        badge={
+          resetDoneNotice ? (
             <span className="inline-flex items-center rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/80 dark:border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
               Cleared
             </span>
-          )}
-        </div>
+          ) : undefined
+        }
+        control={
+          <button
+            type="button"
+            onClick={() => {
+              setResetError(null);
+              setResetModalOpen(true);
+            }}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-rose-200 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100/80 dark:hover:bg-rose-500/25 active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-rose-700 dark:text-rose-300 transition-all cursor-pointer touch-manipulation"
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">Reset</span>
+            <span className="hidden sm:inline">Reset Progress</span>
+          </button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={() => {
-            setResetError(null);
-            setResetModalOpen(true);
-          }}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-rose-200 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100/80 dark:hover:bg-rose-500/25 active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-rose-700 dark:text-rose-300 transition-all cursor-pointer touch-manipulation"
-        >
-          <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-          <span className="sm:hidden">Reset</span>
-          <span className="hidden sm:inline">Reset Progress</span>
-        </button>
-      </section>
-
-      <section className="rounded-[16px] bg-white dark:bg-[#161C26] border border-rose-200/75 dark:border-rose-500/25 px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.05)] dark:shadow-none flex items-center justify-between gap-3">
-        <h2 className={ROW_TITLE_CLASS}>Delete Account</h2>
-
-        <button
-          type="button"
-          onClick={openModal}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-rose-200 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100/80 dark:hover:bg-rose-500/25 active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-rose-700 dark:text-rose-300 transition-all cursor-pointer touch-manipulation"
-        >
-          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="sm:hidden">Delete</span>
-          <span className="hidden sm:inline">Delete Account</span>
-        </button>
-      </section>
+      <SettingRowCard
+        id="delete-account"
+        title="Delete Account"
+        description="Permanently delete all your datas and remove your access to Qoncepto."
+        danger
+        hoveredId={hoveredSettingId}
+        tappedId={tappedSettingId}
+        onHoverChange={setHoveredSettingId}
+        onToggleTap={handleToggleTappedHint}
+        control={
+          <button
+            type="button"
+            onClick={openModal}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] sm:rounded-[12px] border border-rose-200 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100/80 dark:hover:bg-rose-500/25 active:scale-[0.98] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-rose-700 dark:text-rose-300 transition-all cursor-pointer touch-manipulation"
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">Delete</span>
+            <span className="hidden sm:inline">Delete Account</span>
+          </button>
+        }
+      />
 
       {/* Quick Links & App Version */}
       <footer className="pt-2 px-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11.5px] text-[#64748B] dark:text-slate-400">
@@ -537,6 +825,12 @@ export function SettingsPanel() {
           Qoncepto {APP_VERSION}
         </span>
       </footer>
+
+      {/* Read-Only Purchase History & Receipts Slide-Over Drawer */}
+      <PurchaseHistoryDrawer
+        open={billingOpen}
+        onClose={() => setBillingOpen(false)}
+      />
 
       {/* Floating Liquid Glass Appearance Mode Picker */}
       <AnimatePresence>
@@ -655,7 +949,7 @@ export function SettingsPanel() {
         )}
       </AnimatePresence>
 
-      {/* Floating Liquid Glass PDF Reading Tint Picker */}
+      {/* Floating PDF View Mode Picker */}
       <AnimatePresence>
         {pdfTintOpen && (
           <motion.div
@@ -698,7 +992,7 @@ export function SettingsPanel() {
                   id="pdf-tint-dialog-heading"
                   className="text-[15px] font-extrabold tracking-[-0.015em] text-[#171B2A] dark:text-slate-100"
                 >
-                  PDF Reading Tint
+                  PDF View Mode
                 </h3>
 
                 <button
@@ -764,7 +1058,7 @@ export function SettingsPanel() {
         )}
       </AnimatePresence>
 
-      {/* Simple Liquid Glass Reset Study Progress Confirmation Modal */}
+      {/* Simple Reset Study Progress Confirmation Modal */}
       <AnimatePresence>
         {resetModalOpen && (
           <motion.div

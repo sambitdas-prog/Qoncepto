@@ -2,16 +2,13 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Video } from "lucide-react";
 
-import {
-  createServerSupabaseClient,
-  getAuthenticatedUser,
-} from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import {
+  getAuthorizedSubjectWithUnits,
   getTopicCountsByUnitIds,
   getVideoCountsByUnitIds,
 } from "@/lib/dal/content-access";
-import { isValidUuidLike } from "@/lib/security/crypto-edge";
 import {
   ChaptersGridClient,
   type ChapterGridItem,
@@ -24,12 +21,6 @@ type PageProps = {
   }>;
 };
 
-type UnitSummaryRow = {
-  id: string;
-  unit_number: number;
-  title: string;
-};
-
 export default async function VideoChaptersPage({ params }: PageProps) {
   const user = await getAuthenticatedUser();
 
@@ -37,13 +28,8 @@ export default async function VideoChaptersPage({ params }: PageProps) {
     redirect("/sign-in");
   }
 
-  const { subjectId } = await params;
-  if (!isValidUuidLike(subjectId)) {
-    notFound();
-  }
-
-  const [supabase, context] = await Promise.all([
-    createServerSupabaseClient(),
+  const [{ subjectId }, context] = await Promise.all([
+    params,
     getStudentAcademicContext(user.id),
   ]);
 
@@ -51,45 +37,12 @@ export default async function VideoChaptersPage({ params }: PageProps) {
     redirect("/onboarding");
   }
 
-  const { university, course, department, semester } = context;
+  const authorized = await getAuthorizedSubjectWithUnits(subjectId, context);
+  if (!authorized) {
+    notFound();
+  }
 
-  // Parallelize subject lookup, semester-scoped curriculum access authorization, and active units
-  const [subjectRes, accessRes, unitsRes] = await Promise.all([
-    supabase
-      .from("subjects")
-      .select("id, code, name, category")
-      .eq("id", subjectId)
-      .eq("is_active", true)
-      .maybeSingle(),
-    supabase
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("subject_note_units")
-      .select("id, unit_number, title")
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("unit_number", { ascending: true }),
-  ]);
-
-  if (subjectRes.error) throw new Error(subjectRes.error.message);
-  if (!subjectRes.data) notFound();
-  const subject = subjectRes.data;
-
-  if (accessRes.error) throw new Error(accessRes.error.message);
-  if (!accessRes.data) notFound();
-
-  if (unitsRes.error) throw new Error(unitsRes.error.message);
-  const units = (unitsRes.data ?? []) as UnitSummaryRow[];
+  const { subject, units, semesterNumber } = authorized;
 
   // Count published topics and subject-code-verified video lectures per chapter via Zero-Trust DAL
   const [topicCountsByUnit, videoSummary] =
@@ -114,21 +67,21 @@ export default async function VideoChaptersPage({ params }: PageProps) {
   return (
     <PageTransition>
       {chapters.length === 0 ? (
-        <div className="flex flex-1 min-h-[340px] items-center justify-center rounded-[24px] border border-dashed border-[#E2E8F0] bg-white">
+        <div className="flex flex-1 min-h-[340px] items-center justify-center">
           <div className="max-w-sm px-6 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-amber-50 text-amber-600">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400">
               <Video className="h-5 w-5" />
             </div>
-            <h2 className="mt-4 text-lg font-extrabold text-[#171B2A]">
+            <h2 className="mt-4 text-lg font-extrabold text-[#171B2A] dark:text-slate-100">
               Video lectures are not uploaded yet
             </h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-[#64748B]">
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#64748B] dark:text-slate-400">
               Video lectures for {subject.name} have not been uploaded yet. Once
               uploaded, you can watch them right from here.
             </p>
             <Link
               href={`/app/subjects/${subject.id}`}
-              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-[#171B2A] transition-colors hover:bg-slate-100"
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#1C2432] px-4 py-2 text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-colors hover:bg-slate-100 dark:hover:bg-[#242F42]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Back to Subject</span>
@@ -140,7 +93,7 @@ export default async function VideoChaptersPage({ params }: PageProps) {
           subjectId={subject.id}
           subjectCode={subject.code}
           subjectName={subject.name}
-          semesterNumber={semester.semester_number}
+          semesterNumber={semesterNumber}
           chapters={chapters}
           mode="videos"
         />

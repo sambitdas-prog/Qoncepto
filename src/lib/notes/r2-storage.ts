@@ -58,6 +58,86 @@ export function buildCanonicalR2UnitNotePath(params: {
 }
 
 /**
+ * Builds the canonical Cloudflare R2 path for a Chapter Short Notes PDF (`short-notes-bucket`):
+ * `<university>/<subject_code>/unit_<N>_<unit_name>/unit_<N>_short_notes.pdf`
+ */
+export function buildCanonicalR2ShortNotesPath(params: {
+  universityShortName?: string | null;
+  subjectCode: string | null | undefined;
+  unitNumber: number | string | null | undefined;
+  unitTitle: string | null | undefined;
+}): string {
+  const uniSlug = toStorageSlug(params.universityShortName, "makaut");
+  const subjectSlug = toStorageSlug(params.subjectCode, "subject");
+  const unitNum = toStorageSlug(params.unitNumber, "1");
+  const unitTitleSlug = toStorageSlug(params.unitTitle, "module");
+  const unitFolder = `unit_${unitNum}_${unitTitleSlug}`;
+  return `${uniSlug}/${subjectSlug}/${unitFolder}/unit_${unitNum}_short_notes.pdf`;
+}
+
+/**
+ * Builds the canonical Cloudflare R2 folder prefix for a multi-part topic video lecture (`videos-bucket`):
+ * `<university>/<subject_code>/unit_<N>_<unit_name>/topic_<X_Y>_<topic_name>/part_<K>/v<V>/`
+ * Matches the live pre-created R2 topic folder skeleton and `media-gatekeeper` flat cookie scope.
+ */
+export function buildCanonicalR2TopicVideoPartPrefix(
+  params: CanonicalR2PathParams & {
+    partNumber: number;
+    version?: number;
+  }
+): string {
+  const uniSlug = toStorageSlug(params.universityShortName, "makaut");
+  const subjectSlug = toStorageSlug(params.subjectCode, "subject");
+  const unitNum = toStorageSlug(params.unitNumber, "1");
+  const unitTitleSlug = toStorageSlug(params.unitTitle, "module");
+  const unitFolder = `unit_${unitNum}_${unitTitleSlug}`;
+  const topicNumSlug = toStorageSlug(params.topicNumber, "1_1");
+  const topicTitleSlug = toStorageSlug(params.topicTitle, "topic");
+  const topicFolder = `topic_${topicNumSlug}_${topicTitleSlug}`;
+  const partNum = Math.max(1, Math.floor(params.partNumber || 1));
+  const version = Math.max(1, Math.floor(params.version || 1));
+
+  return `${uniSlug}/${subjectSlug}/${unitFolder}/${topicFolder}/part_${partNum}/v${version}/`;
+}
+
+/**
+ * Builds the canonical Cloudflare R2 path for a per-part Teacher PPT PDF (`teacher-ppt-bucket`):
+ * `<university>/<subject_code>/unit_<N>_<unit_name>/topic_<X_Y>_<topic_name>/part_<K>/slides.pdf`
+ */
+export function buildCanonicalR2TopicPartPptPath(
+  params: CanonicalR2PathParams & {
+    partNumber: number;
+  }
+): string {
+  const uniSlug = toStorageSlug(params.universityShortName, "makaut");
+  const subjectSlug = toStorageSlug(params.subjectCode, "subject");
+  const unitNum = toStorageSlug(params.unitNumber, "1");
+  const unitTitleSlug = toStorageSlug(params.unitTitle, "module");
+  const unitFolder = `unit_${unitNum}_${unitTitleSlug}`;
+  const topicNumSlug = toStorageSlug(params.topicNumber, "1_1");
+  const topicTitleSlug = toStorageSlug(params.topicTitle, "topic");
+  const topicFolder = `topic_${topicNumSlug}_${topicTitleSlug}`;
+  const partNum = Math.max(1, Math.floor(params.partNumber || 1));
+
+  return `${uniSlug}/${subjectSlug}/${unitFolder}/${topicFolder}/part_${partNum}/slides.pdf`;
+}
+
+/**
+ * Builds the canonical Cloudflare R2 path for a year-wise PYQ PDF (`pyq-bucket`):
+ * `<university>/<subject_code>/pyq_<exam_year>.pdf`
+ */
+export function buildCanonicalR2PyqPath(params: {
+  universityShortName?: string | null;
+  subjectCode: string | null | undefined;
+  examYear: number;
+}): string {
+  const uniSlug = toStorageSlug(params.universityShortName, "makaut");
+  const subjectSlug = toStorageSlug(params.subjectCode, "subject");
+  const year = Math.floor(params.examYear);
+  return `${uniSlug}/${subjectSlug}/pyq_${year}.pdf`;
+}
+
+/**
  * Builds the canonical 4-level Cloudflare R2 path for a topic video lecture:
  * `<university>/<subject_code>/unit_<N>_<unit_name>/lecture_<X_Y>_<topic_name>.mp4`
  * Example: `makaut/bs_ph101/unit_1_simple_harmonic_motion/lecture_1_1_introduction.mp4`

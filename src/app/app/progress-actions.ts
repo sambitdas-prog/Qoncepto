@@ -29,16 +29,13 @@ export async function toggleResourceCompletionAction(input: {
     return { ok: false, error: "Invalid progress payload." };
   }
 
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return { ok: false, error: "Please sign in to save your progress." };
+  }
+
   try {
     const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return { ok: false, error: "Please sign in to save your progress." };
-    }
 
     const { data, error } = await supabase.rpc("toggle_resource_completion", {
       p_subject_id: parsed.data.subjectId,

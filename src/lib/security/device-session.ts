@@ -25,6 +25,59 @@ export function isSupabaseSessionCookieName(name: string): boolean {
   );
 }
 
+const TRANSIENT_AUTH_ERROR_PATTERN =
+  /fetch failed|failed to fetch|load failed|network|timeout|timed out|econnreset|socket|aborterror|temporarily unavailable/i;
+
+/**
+ * Classifies whether a Supabase Auth error is transient (network drop, timeout,
+ * 5xx/526 edge outage, 429 burst limit, or concurrent refresh-token race) rather
+ * than an explicit credential/session rejection.
+ *
+ * Security invariant: explicit 400/401/403 auth rejections (`invalid_credentials`,
+ * `bad_jwt`, `session_not_found`, `user_not_found`, `refresh_token_not_found`)
+ * ALWAYS return `false`.
+ */
+export function isTransientSupabaseAuthError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as {
+    name?: string;
+    status?: number;
+    code?: string;
+    message?: string;
+  };
+
+  if (err.name === "AuthRetryableFetchError") return true;
+
+  const code = typeof err.code === "string" ? err.code.toLowerCase() : "";
+  if (
+    code === "over_request_rate_limit" ||
+    code === "refresh_token_already_used"
+  ) {
+    return true;
+  }
+
+  const status = typeof err.status === "number" ? err.status : undefined;
+  if (
+    status === undefined ||
+    status === 0 ||
+    status === 408 ||
+    status === 429 ||
+    status >= 500
+  ) {
+    return true;
+  }
+
+  const message = typeof err.message === "string" ? err.message : "";
+  if (
+    /already used|rate limit/i.test(message) ||
+    TRANSIENT_AUTH_ERROR_PATTERN.test(message)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 export type VerifiedIdentityResult =

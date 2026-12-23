@@ -642,7 +642,7 @@ export function ProfileOverviewTab() {
               <button
                 type="submit"
                 disabled={feedbackSending}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-[#5B4DFF] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#5B4DFF] hover:bg-[#4636E3] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 {feedbackSending ? (
                   <>

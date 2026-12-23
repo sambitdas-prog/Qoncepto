@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import {
+  authorizeStudentPyqAccess,
   authorizeStudentTopicAccess,
   authorizeStudentUnitAccess,
 } from "@/lib/dal/content-access";
@@ -15,6 +16,7 @@ import {
   signMediaGatekeeperUrl,
 } from "@/lib/notes/hls-manifest";
 import { validateTopicVideoStoragePath } from "@/lib/notes/r2-storage";
+import { consumeSlidingWindowRateLimit } from "@/lib/security/action-rate-limit";
 
 /**
  * Mints a short-lived, device-bound DRM ticket for authorizing a Topic Video stream.
@@ -143,9 +145,26 @@ export async function issueUnitDrmTicket(unitId: string): Promise<{
     return { ok: false, error: "Invalid unit ID." };
   }
 
-  const auth = await authorizeStudentUnitAccess({ unitId });
+  const auth = await authorizeStudentUnitAccess({
+    unitId,
+    accessMode: "free_library",
+  });
   if (!auth.ok) {
     return { ok: false, error: auth.error };
+  }
+
+  // Throttle free-library PDF ticket minting to deter automated bulk scraping across all 181 subjects
+  const rl = consumeSlidingWindowRateLimit({
+    namespace: "free_library_ticket",
+    identifier: auth.user.id,
+    limit: 30,
+    windowSeconds: 600,
+  });
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      error: `Too many study documents opened in a short period. Please wait ${rl.retryAfterSeconds}s and try again.`,
+    };
   }
 
   let ticket: string;
@@ -176,4 +195,104 @@ export async function issueUnitDrmTicket(unitId: string): Promise<{
     ticket,
     decryptionKey,
   };
+}
+
+export type ProtectedPdfKind = "short_notes_view" | "ppt_view" | "pyq_view";
+
+/**
+ * Mints a short-lived, single-use, device-bound DRM ticket for streaming
+ * Short Notes, Teacher PPTs, or multi-page PYQ PDFs into the frameless PDF.js reader.
+ */
+export async function issueProtectedPdfTicket(
+  kind: ProtectedPdfKind,
+  resourceId: string
+): Promise<{
+  ok: boolean;
+  url?: string;
+  ticket?: string;
+  decryptionKey?: string;
+  error?: string;
+}> {
+  if (!resourceId) {
+    return { ok: false, error: "Invalid resource ID." };
+  }
+
+  let userId: string;
+  let deviceBindingHash: string;
+  let verifiedId: string;
+
+  if (kind === "short_notes_view") {
+    const auth = await authorizeStudentUnitAccess({
+      unitId: resourceId,
+      accessMode: "paid_entitlement",
+    });
+    if (!auth.ok) return { ok: false, error: auth.error };
+    if (
+      !auth.unit.short_notes_storage_path ||
+      !auth.unit.short_notes_storage_path.trim()
+    ) {
+      return {
+        ok: false,
+        error: "Short notes have not been uploaded for this chapter yet.",
+      };
+    }
+    userId = auth.user.id;
+    deviceBindingHash = auth.user.deviceBindingHash;
+    verifiedId = auth.unit.id;
+  } else if (kind === "ppt_view") {
+    const auth = await authorizeStudentTopicAccess({
+      topicId: resourceId,
+      intent: "ppt_view",
+    });
+    if (!auth.ok) return { ok: false, error: auth.error };
+    userId = auth.user.id;
+    deviceBindingHash = auth.user.deviceBindingHash;
+    verifiedId = auth.topic.id;
+  } else if (kind === "pyq_view") {
+    const auth = await authorizeStudentPyqAccess({ pyqId: resourceId });
+    if (!auth.ok) return { ok: false, error: auth.error };
+
+    const rl = consumeSlidingWindowRateLimit({
+      namespace: "free_library_ticket",
+      identifier: auth.user.id,
+      limit: 30,
+      windowSeconds: 600,
+    });
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        error: `Too many study documents opened in a short period. Please wait ${rl.retryAfterSeconds}s and try again.`,
+      };
+    }
+
+    userId = auth.user.id;
+    deviceBindingHash = auth.user.deviceBindingHash;
+    verifiedId = auth.pyq.id;
+  } else {
+    return { ok: false, error: "Unsupported document type." };
+  }
+
+  let ticket: string;
+  let decryptionKey: string;
+  try {
+    ticket = createDrmStreamTicket({
+      userId,
+      deviceToken: deviceBindingHash,
+      topicId: verifiedId,
+      intent: kind,
+      ttlSeconds: 60,
+    });
+    decryptionKey = deriveTicketAesKeyHex(ticket);
+  } catch {
+    return {
+      ok: false,
+      error: "DRM media service is temporarily unavailable.",
+    };
+  }
+
+  const url = `/api/notes/document/${encodeURIComponent(
+    verifiedId
+  )}?intent=${encodeURIComponent(kind)}&ticket=${encodeURIComponent(ticket)}`;
+
+  return { ok: true, url, ticket, decryptionKey };
 }

@@ -1,0 +1,186 @@
+"use client";
+
+import type { CSSProperties } from "react";
+import Link, { useLinkStatus } from "next/link";
+import { ArrowRight, Check, History, Presentation } from "lucide-react";
+import {
+  useIsBatchProgress,
+  useResourceCompleted,
+} from "@/lib/academic/progress-store";
+import { getChapterAccentPalette } from "@/lib/notes/chapter-colors";
+
+export type ResourceCardItem = {
+  id: string;
+  badgeText: string;
+  title: string;
+  metaText: string;
+  href: string;
+  seedNumber: number;
+};
+
+type ResourceCardsGridClientProps = {
+  subjectId: string;
+  subjectCode: string;
+  heading: string;
+  variant: "ppt" | "pyq";
+  items: ResourceCardItem[];
+};
+
+function ResourceCardBody({
+  item,
+  index,
+  subjectId,
+  variant,
+}: {
+  item: ResourceCardItem;
+  index: number;
+  subjectId: string;
+  variant: "ppt" | "pyq";
+}) {
+  const { pending } = useLinkStatus();
+  const isBatch = useIsBatchProgress();
+  const isPptDone = useResourceCompleted("ppt", item.id);
+  const isCompleted = variant === "ppt" && isBatch && isPptDone;
+  const palette = getChapterAccentPalette(index, item.seedNumber, subjectId);
+
+  const colorVars = {
+    "--chapter-cap": palette.capHex,
+    "--chapter-bar": palette.barHex,
+    "--chapter-hover-bg": palette.hoverBgHex,
+    "--chapter-hover-border": palette.hoverBorderHex,
+    "--chapter-aura": palette.auraHex,
+    "--chapter-glow-rgb": palette.glowRgb,
+    "--chapter-click-bg": palette.clickBgHex,
+    "--chapter-click-border": palette.clickBorderHex,
+  } as CSSProperties;
+
+  const isWideCap = item.badgeText.length >= 4;
+
+  return (
+    <div style={colorVars} className="relative h-full">
+      <span
+        aria-hidden
+        style={{ "--aura-origin": "82% 50%" } as CSSProperties}
+        className={`qoncepto-card-aura pointer-events-none absolute -inset-1.5 z-0 rounded-[22px] blur-lg transform-gpu transition-all duration-300 ease-out motion-reduce:hidden ${
+          pending
+            ? "opacity-35 scale-100"
+            : "opacity-0 scale-95 group-hover:opacity-50 group-hover:scale-[1.02] group-active:opacity-35 group-active:scale-100"
+        }`}
+      />
+
+      <div
+        data-pending={pending ? "true" : undefined}
+        className={`chapter-card relative z-10 flex h-full min-h-[132px] sm:min-h-[146px] flex-row items-stretch overflow-hidden rounded-[15px] sm:rounded-[16px] border transform-gpu transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none motion-reduce:transition-none ${
+          pending
+            ? "scale-[0.985] motion-reduce:scale-100"
+            : "group-hover:-translate-y-1 group-hover:scale-[1.015] group-active:scale-[0.985] motion-reduce:group-hover:translate-y-0 motion-reduce:group-hover:scale-100 motion-reduce:group-active:scale-100"
+        }`}
+      >
+        <div className="flex flex-1 min-w-0 flex-col justify-between px-2.5 py-3 sm:px-3.5 sm:py-4">
+          <div>
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+              <span className="chapter-card-icon inline-flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-[9px] sm:rounded-[10px] bg-slate-100/80 dark:bg-white/[0.07] text-slate-700 dark:text-slate-300 transition-all duration-200 group-hover:scale-105">
+                {variant === "pyq" ? (
+                  <History className="h-4 w-4" strokeWidth={1.75} />
+                ) : (
+                  <Presentation className="h-4 w-4" strokeWidth={1.75} />
+                )}
+              </span>
+
+              {isCompleted && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Done
+                </span>
+              )}
+            </div>
+
+            <h2 className="chapter-card-title mt-2 mb-2 sm:mt-3 sm:mb-2.5 line-clamp-2 text-[12px] sm:text-[14px] font-bold leading-snug tracking-tight text-[#171B2A] dark:text-slate-100 transition-colors duration-200">
+              {item.title}
+            </h2>
+          </div>
+
+          <div className="flex items-center justify-between gap-1 border-t border-slate-200/70 dark:border-white/[0.07] pt-2 sm:pt-2.5 text-[10px] sm:text-[11px] transition-colors duration-200">
+            <span className="font-medium text-[#64748B] dark:text-slate-400 truncate transition-colors">
+              {item.metaText}
+            </span>
+
+            <span className="chapter-card-open inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#64748B] dark:text-slate-400 shrink-0 transition-colors duration-200">
+              <span>Open</span>
+              <ArrowRight className="h-2.5 w-2.5 sm:h-3 sm:w-3 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </span>
+          </div>
+        </div>
+
+        <div
+          className={`relative flex shrink-0 flex-col self-stretch ${
+            isWideCap ? "w-10 sm:w-12" : "w-8 sm:w-10"
+          }`}
+        >
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-1.5 bg-gradient-to-r from-black/10 to-transparent"
+          />
+
+          <div className="chapter-strip-cap flex h-8 sm:h-11 items-center justify-center bg-[var(--chapter-cap)] transition-opacity duration-200 group-active:opacity-90">
+            <span className="font-mono text-[10px] sm:text-[11px] font-extrabold tracking-tight text-white dark:text-slate-100 tabular-nums">
+              {item.badgeText}
+            </span>
+          </div>
+
+          <div className="chapter-strip-bar flex flex-1 items-end justify-center border-t border-white/15 dark:border-white/10 bg-[var(--chapter-bar)] pb-2.5 transition-opacity duration-200 group-active:opacity-90">
+            {isCompleted && (
+              <span
+                title="Completed"
+                className="flex h-4 w-4 items-center justify-center rounded-full bg-white/25 text-white"
+              >
+                <Check className="h-2.5 w-2.5" strokeWidth={2.75} />
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shared 2-col (phone) / auto-fill (desktop) color-accent card grid
+ * for Teacher PPT topic selection and PYQ year selection.
+ */
+export function ResourceCardsGridClient({
+  subjectId,
+  subjectCode,
+  heading,
+  variant,
+  items,
+}: ResourceCardsGridClientProps) {
+  return (
+    <div className="relative w-full pb-4">
+      <div className="mb-4">
+        <span className="inline-block font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+          {subjectCode}
+        </span>
+        <h1 className="mt-0.5 text-xl sm:text-[22px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
+          {heading}
+        </h1>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(215px,1fr))] auto-rows-fr gap-2.5 sm:gap-4">
+        {items.map((item, index) => (
+          <Link
+            key={item.id}
+            href={item.href}
+            className="group block h-full rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F8FAFC] dark:focus-visible:ring-offset-[#11151C]"
+          >
+            <ResourceCardBody
+              item={item}
+              index={index}
+              subjectId={subjectId}
+              variant={variant}
+            />
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}

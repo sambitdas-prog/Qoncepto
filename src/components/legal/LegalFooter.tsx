@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CopyrightYear } from "@/components/brand/CopyrightYear";
 import { Logo } from "@/components/brand/Logo";
 import { POLICY_BRANCHES, type LegalDocKey } from "@/lib/legal/navigation";
 
@@ -8,8 +9,6 @@ interface LegalFooterProps {
 }
 
 export function LegalFooter({ className = "", currentDoc }: LegalFooterProps) {
-  const currentYear = new Date().getFullYear();
-
   return (
     <footer
       className={`w-full border-t border-slate-200/80 pt-6 sm:pt-8 pb-8 sm:pb-10 text-xs text-slate-500 ${className}`}
@@ -67,7 +66,7 @@ export function LegalFooter({ className = "", currentDoc }: LegalFooterProps) {
 
       {/* Bottom Row: Minimalist Legal Notice */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-5 text-[11px] text-slate-400 leading-relaxed">
-        <p>© {currentYear} Qoncepto. All rights reserved.</p>
+        <p>© <CopyrightYear /> Qoncepto. All rights reserved.</p>
         <p className="sm:text-right">
           Independent initiative. All university trademarks belong to their
           respective authorities.

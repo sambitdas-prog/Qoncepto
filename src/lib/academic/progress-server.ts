@@ -13,6 +13,7 @@ interface PublishedUnitRow {
   subject_id: string;
   unit_number: number;
   pdf_storage_path: string | null;
+  short_notes_storage_path?: string | null;
 }
 
 interface PublishedTopicRow {
@@ -20,8 +21,10 @@ interface PublishedTopicRow {
   subject_id: string;
   note_unit_id: string;
   video_storage_path: string | null;
+  ppt_storage_path?: string | null;
   visibility?: string | null;
   video_status?: string | null;
+  ppt_status?: string | null;
 }
 
 interface ProgressRow {
@@ -89,22 +92,32 @@ export async function getStudentSemesterProgressSnapshot(
   const subjectIds = subjects.map((s) => s.id);
 
   try {
-    const [unitsRes, topicsRes, progressRes] = await Promise.all([
+    const [unitsRes, topicsRes, partsRes, progressRes] = await Promise.all([
       admin
         .from("subject_note_units")
-        .select("id, subject_id, unit_number, pdf_storage_path")
+        .select("id, subject_id, unit_number, pdf_storage_path, short_notes_storage_path")
         .in("subject_id", subjectIds)
         .eq("is_active", true),
       hasSemesterOrYearBatch
         ? admin
-            .from("subject_note_topics")
+            .from("subject_video_paths")
             .select(
-              "id, subject_id, note_unit_id, video_storage_path, visibility, video_status"
+              "id, subject_id, note_unit_id, video_storage_path, ppt_storage_path, visibility, video_status, ppt_status"
             )
             .in("subject_id", subjectIds)
             .eq("is_active", true)
-            .not("video_storage_path", "is", null)
+            .or("video_storage_path.not.is.null,ppt_storage_path.not.is.null")
         : Promise.resolve({ data: [] as PublishedTopicRow[], error: null }),
+      hasSemesterOrYearBatch
+        ? admin
+            .from("topic_video_parts")
+            .select(
+              "id, topic_id, subject_id, note_unit_id, video_storage_path, ppt_storage_path, visibility, video_status, ppt_status"
+            )
+            .in("subject_id", subjectIds)
+            .eq("is_active", true)
+            .or("video_storage_path.not.is.null,ppt_storage_path.not.is.null")
+        : Promise.resolve({ data: [] as Array<PublishedTopicRow & { topic_id?: string }>, error: null }),
       admin
         .from("student_resource_progress")
         .select("subject_id, resource_type, resource_id")
@@ -142,32 +155,80 @@ export async function getStudentSemesterProgressSnapshot(
           }
           bucket.unitResources[unitKey].push(`notes:${row.id}`);
         }
+
+        if (hasSemesterOrYearBatch) {
+          for (const row of rows) {
+            if (!isNonEmptyPath(row.short_notes_storage_path)) continue;
+            bucket.publishedShortNotes.push(row.id);
+            const unitKey = String(row.unit_number);
+            if (!bucket.unitResources[unitKey]) {
+              bucket.unitResources[unitKey] = [];
+            }
+            bucket.unitResources[unitKey].push(`short_notes:${row.id}`);
+          }
+        }
+      }
+    }
+
+    const topicsHandledByParts = new Set<string>();
+
+    const registerMediaRow = (row: PublishedTopicRow) => {
+      const bucket = emptySubjects[row.subject_id];
+      if (!bucket) return;
+      const isPublished =
+        row.visibility === undefined ||
+        row.visibility === null ||
+        row.visibility === "published";
+      if (!isPublished) return;
+
+      const isVideoReady =
+        row.video_status === undefined ||
+        row.video_status === null ||
+        row.video_status === "ready";
+      if (isVideoReady && isNonEmptyPath(row.video_storage_path)) {
+        bucket.publishedVideos.push(row.id);
+        const unitNum = unitNumberById.get(row.note_unit_id);
+        if (unitNum !== undefined) {
+          const unitKey = String(unitNum);
+          if (!bucket.unitResources[unitKey]) {
+            bucket.unitResources[unitKey] = [];
+          }
+          bucket.unitResources[unitKey].push(`video:${row.id}`);
+        }
+      }
+
+      const isPptReady =
+        row.ppt_status === undefined ||
+        row.ppt_status === null ||
+        row.ppt_status === "ready";
+      if (isPptReady && isNonEmptyPath(row.ppt_storage_path)) {
+        bucket.publishedPpts.push(row.id);
+        const unitNum = unitNumberById.get(row.note_unit_id);
+        if (unitNum !== undefined) {
+          const unitKey = String(unitNum);
+          if (!bucket.unitResources[unitKey]) {
+            bucket.unitResources[unitKey] = [];
+          }
+          bucket.unitResources[unitKey].push(`ppt:${row.id}`);
+        }
+      }
+    };
+
+    if (hasSemesterOrYearBatch && !partsRes.error && partsRes.data) {
+      for (const row of partsRes.data as Array<
+        PublishedTopicRow & { topic_id?: string }
+      >) {
+        if (row.topic_id) {
+          topicsHandledByParts.add(row.topic_id);
+        }
+        registerMediaRow(row);
       }
     }
 
     if (hasSemesterOrYearBatch && !topicsRes.error && topicsRes.data) {
       for (const row of topicsRes.data as PublishedTopicRow[]) {
-        const bucket = emptySubjects[row.subject_id];
-        if (!bucket) continue;
-        const isPublished =
-          row.visibility === undefined ||
-          row.visibility === null ||
-          row.visibility === "published";
-        const isReady =
-          row.video_status === undefined ||
-          row.video_status === null ||
-          row.video_status === "ready";
-        if (isPublished && isReady && isNonEmptyPath(row.video_storage_path)) {
-          bucket.publishedVideos.push(row.id);
-          const unitNum = unitNumberById.get(row.note_unit_id);
-          if (unitNum !== undefined) {
-            const unitKey = String(unitNum);
-            if (!bucket.unitResources[unitKey]) {
-              bucket.unitResources[unitKey] = [];
-            }
-            bucket.unitResources[unitKey].push(`video:${row.id}`);
-          }
-        }
+        if (topicsHandledByParts.has(row.id)) continue;
+        registerMediaRow(row);
       }
     }
 

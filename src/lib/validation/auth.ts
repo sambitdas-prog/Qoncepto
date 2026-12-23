@@ -354,6 +354,21 @@ export function normalizePhoneNumber(raw: string): string {
 }
 
 /**
+ * Formats a stored phone number for readable UI display (e.g. `+919876543210` -> `+91 98765 43210`).
+ */
+export function formatDisplayPhoneNumber(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = normalizePhoneNumber(trimmed);
+  const indiaMatch = normalized.match(/^\+91(\d{5})(\d{5})$/);
+  if (indiaMatch) {
+    return `+91 ${indiaMatch[1]} ${indiaMatch[2]}`;
+  }
+  return trimmed;
+}
+
+/**
  * Validates whether a raw string is a valid mobile phone number.
  */
 export function isValidPhoneNumber(raw: string): boolean {

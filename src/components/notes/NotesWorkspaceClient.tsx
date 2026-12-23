@@ -494,7 +494,7 @@ export function NotesWorkspaceClient({
             onPdfLoaded={setIsPdfReady}
           />
         ) : (
-          <div className="flex-1 flex items-center justify-center bg-[#F4F5F7] text-xs font-medium text-slate-400">
+          <div className="flex-1 flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0C1014] text-xs font-medium text-slate-400">
             No units currently available for this subject.
           </div>
         )}

@@ -5,18 +5,17 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import {
-  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  FileText,
-  History,
-  PlayCircle,
-  Presentation,
+  Compass,
   ShieldCheck,
 } from "lucide-react";
+import type { ExploreCourseItem } from "@/lib/academic/course-catalog";
+import type { LibrarySubjectItem } from "@/lib/academic/library";
 import {
   getSubjectProgress,
   useOverallProgress,
@@ -25,63 +24,67 @@ import {
 import type { CurriculumSubject } from "@/lib/academic/student-context";
 import { getSubjectVisual } from "@/lib/academic/subject-visuals";
 import { getChapterAccentPalette } from "@/lib/notes/chapter-colors";
+import { ExploreCoursesSection } from "./ExploreCoursesSection";
+import { FreeLibrarySection } from "./FreeLibrarySection";
 import { SettingsPanel } from "./SettingsPanel";
 import type { WorkspaceNavTab } from "./StudentWorkspaceFrame";
 
 type CourseFilter = "all" | "active" | "completed";
-type UnuploadedTab = "pyqs" | "ppts" | "short-notes";
+type PaidResourceTab = "ppts" | "short-notes";
 
 export interface StudentDashboardShellProps {
-  courseName: string;
   semesterNumber: number;
   subjects: CurriculumSubject[];
+  librarySubjects: LibrarySubjectItem[];
+  exploreCourses: ExploreCourseItem[];
 }
 
 const SPRING_SNAPPY = { type: "spring" as const, stiffness: 360, damping: 28 };
 
-const RESOURCE_META: Record<
-  UnuploadedTab,
-  {
-    heading: string;
-    subtitle: string;
-    ctaHint: string;
-    emptyTitle: string;
-    emptyBody: (subjectName: string) => string;
-    icon: typeof History;
-    iconBoxCls: string;
-  }
+const PAID_RESOURCE_META: Record<
+  PaidResourceTab,
+  { heading: string; subtitle: string; ctaHint: string }
 > = {
-  pyqs: {
-    heading: "Previous Year Questions",
-    subtitle: "PYQ Archive",
-    ctaHint: "PYQs",
-    emptyTitle: "PYQs are not uploaded yet",
-    emptyBody: (subjectName) =>
-      `Previous year question papers for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
-    icon: History,
-    iconBoxCls: "bg-orange-50 dark:bg-orange-500/15 text-orange-600 dark:text-orange-400",
-  },
   ppts: {
     heading: "Teacher PPTs",
     subtitle: "Lecture Decks",
     ctaHint: "PPTs",
-    emptyTitle: "Teacher PPTs are not uploaded yet",
-    emptyBody: (subjectName) =>
-      `Lecture PPT decks for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
-    icon: Presentation,
-    iconBoxCls: "bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400",
   },
   "short-notes": {
     heading: "Short Notes",
     subtitle: "Exam-Eve Ready",
     ctaHint: "Short Notes",
-    emptyTitle: "Short Notes are not uploaded yet",
-    emptyBody: (subjectName) =>
-      `Chapter short notes for ${subjectName} have not been uploaded yet. Once uploaded, you can access them right from here.`,
-    icon: FileText,
-    iconBoxCls: "bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400",
   },
 };
+
+function EmptyPurchasedCoursesState({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="flex-1 min-h-[280px] flex flex-col items-center justify-center py-12 px-6 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-[#EEF2FF] dark:bg-[#5B4DFF]/15 text-[#5B4DFF] dark:text-[#A5B4FC]">
+        <Compass className="h-5 w-5" />
+      </div>
+      <h3 className="mt-4 text-base font-extrabold tracking-[-0.015em] text-[#171B2A] dark:text-slate-100">
+        {title}
+      </h3>
+      <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[#64748B] dark:text-slate-400">
+        {description}
+      </p>
+      <Link
+        href="/app/dashboard?tab=explore"
+        className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-[#5B4DFF] hover:bg-[#4636E3] px-5 py-2.5 text-xs font-bold text-white shadow-[0_6px_18px_-4px_rgba(91,77,255,0.5)] transition-colors"
+      >
+        <span>Explore Courses</span>
+        <ArrowRight className="h-3.5 w-3.5" />
+      </Link>
+    </div>
+  );
+}
 
 function BentoSubjectCard({
   subject,
@@ -234,16 +237,102 @@ function BentoSubjectCard({
   );
 }
 
+function PurchasedSubjectsGrid({
+  subjects,
+  studentSemesterNumber,
+  getHref,
+  ctaHint,
+}: {
+  subjects: CurriculumSubject[];
+  studentSemesterNumber: number;
+  getHref: (subject: CurriculumSubject) => string;
+  ctaHint?: string;
+}) {
+  const groups = useMemo(() => {
+    const map = new Map<number, CurriculumSubject[]>();
+    for (const subject of subjects) {
+      const sem = subject.semesterNumber ?? studentSemesterNumber;
+      const list = map.get(sem);
+      if (list) {
+        list.push(subject);
+      } else {
+        map.set(sem, [subject]);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [subjects, studentSemesterNumber]);
+
+  if (groups.length <= 1) {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
+        {subjects.map((subject, idx) => (
+          <BentoSubjectCard
+            key={subject.id}
+            subject={subject}
+            index={idx}
+            href={getHref(subject)}
+            ctaHint={
+              ctaHint ??
+              (subject.semesterNumber &&
+              subject.semesterNumber !== studentSemesterNumber
+                ? `SEM-${String(subject.semesterNumber).padStart(2, "0")}`
+                : undefined)
+            }
+          />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 pb-3">
+      {groups.map(([semNum, semSubjects]) => (
+        <section
+          key={semNum}
+          aria-label={`Semester ${semNum} subjects`}
+          className="space-y-2.5"
+        >
+          <div className="flex items-center gap-2 pb-0.5">
+            <h3 className="text-[13.5px] sm:text-[14.5px] font-bold tracking-[-0.015em] text-[#171B2A] dark:text-slate-100">
+              Semester {semNum}
+            </h3>
+            {semNum === studentSemesterNumber && (
+              <span className="rounded-full bg-amber-100/80 dark:bg-amber-500/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
+                Your Semester
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5">
+            {semSubjects.map((subject, idx) => (
+              <BentoSubjectCard
+                key={subject.id}
+                subject={subject}
+                index={idx}
+                href={getHref(subject)}
+                ctaHint={ctaHint}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function StudentDashboardContent({
-  courseName,
   semesterNumber,
   subjects,
+  librarySubjects,
+  exploreCourses,
 }: StudentDashboardShellProps) {
   const searchParams = useSearchParams();
   const [courseFilter, setCourseFilter] = useState<CourseFilter>("all");
 
   const rawTab = searchParams.get("tab");
+  const defaultTab: WorkspaceNavTab = subjects.length > 0 ? "courses" : "explore";
   const activeTab: WorkspaceNavTab =
+    rawTab === "courses" ||
     rawTab === "notes" ||
     rawTab === "videos" ||
     rawTab === "pyqs" ||
@@ -253,18 +342,8 @@ function StudentDashboardContent({
     rawTab === "explore" ||
     rawTab === "settings"
       ? rawTab
-      : "courses";
+      : defaultTab;
 
-  const selectedSubjectParam = searchParams.get("subject");
-  const selectedResourceSubject = useMemo(
-    () =>
-      selectedSubjectParam
-        ? (subjects.find((s) => s.id === selectedSubjectParam) ?? null)
-        : null,
-    [selectedSubjectParam, subjects]
-  );
-
-  const paddedSem = String(semesterNumber).padStart(2, "0");
   const overallProgress = useOverallProgress(
     useMemo(
       () => subjects.map((s) => ({ id: s.id, noteUnitsCount: s.noteUnitsCount })),
@@ -285,242 +364,188 @@ function StudentDashboardContent({
   if (activeTab === "courses") {
     return (
       <div className="flex-1 flex flex-col">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
+        {/* STICKY MY COURSES HEADER — pins at top once greeting scrolls away */}
+        <div className="sticky top-0 z-20 -mx-4 sm:-mx-5 lg:-mx-7 px-4 sm:px-5 lg:px-7 pt-0.5 pb-2.5 bg-[#F8FAFC] dark:bg-[#11151C] lg:pr-[168px]">
+          <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
             My Courses
           </h2>
-          <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400 tabular-nums">
-            {courseName} · SEM-{paddedSem}
-          </span>
+
+          {/* Filter Subbar */}
+          <div className="mt-2.5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-5">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "active", label: "Active" },
+                  { id: "completed", label: "Completed" },
+                ] as const
+              ).map((tab) => {
+                const isSelected = courseFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCourseFilter(tab.id)}
+                    className={`relative pb-1.5 text-[13.5px] transition-colors cursor-pointer ${
+                      isSelected
+                        ? "font-bold text-[#171B2A] dark:text-slate-100"
+                        : "font-medium text-[#64748B] dark:text-slate-400 hover:text-[#171B2A] dark:hover:text-slate-100"
+                    }`}
+                  >
+                    {tab.label}
+                    {isSelected && (
+                      <motion.span
+                        layoutId="dash-filter-dot"
+                        transition={SPRING_SNAPPY}
+                        className="absolute left-1/2 -translate-x-1/2 bottom-0 h-[5px] w-[5px] rounded-full bg-[#F59E0B]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {courseFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setCourseFilter("all")}
+                className="text-[12.5px] font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              >
+                See all
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Filter Subbar */}
-        <div className="mt-3 mb-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-5">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "active", label: "Active" },
-                { id: "completed", label: "Completed" },
-              ] as const
-            ).map((tab) => {
-              const isSelected = courseFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setCourseFilter(tab.id)}
-                  className={`relative pb-2 text-[13.5px] transition-colors cursor-pointer ${
-                    isSelected
-                      ? "font-bold text-[#171B2A] dark:text-slate-100"
-                      : "font-medium text-[#64748B] dark:text-slate-400 hover:text-[#171B2A] dark:hover:text-slate-100"
-                  }`}
-                >
-                  {tab.label}
-                  {isSelected && (
-                    <motion.span
-                      layoutId="dash-filter-dot"
-                      transition={SPRING_SNAPPY}
-                      className="absolute left-1/2 -translate-x-1/2 bottom-0 h-[5px] w-[5px] rounded-full bg-[#F59E0B]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {courseFilter !== "all" ? (
-            <button
-              type="button"
-              onClick={() => setCourseFilter("all")}
-              className="text-[12.5px] font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              See all
-            </button>
+        {/* COURSES BODY */}
+        <div className="relative z-0 flex-1 pt-2.5 pb-2 flex flex-col">
+          {subjects.length === 0 ? (
+            <EmptyPurchasedCoursesState
+              title="No courses purchased yet"
+              description="Choose a semester or full-year course from Explore Courses. Once purchased, all included subjects will appear right here."
+            />
+          ) : filteredSubjects.length > 0 ? (
+            <PurchasedSubjectsGrid
+              subjects={filteredSubjects}
+              studentSemesterNumber={semesterNumber}
+              getHref={(subject) => `/app/subjects/${subject.id}`}
+            />
           ) : (
-            <span className="text-[12px] font-medium text-slate-400 dark:text-slate-500 tabular-nums">
-              {subjects.length}{" "}
-              {subjects.length === 1 ? "subject" : "subjects"}
-            </span>
+            <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center py-12 px-6 text-center">
+              <p className="text-sm font-semibold text-[#171B2A] dark:text-slate-100">
+                No {courseFilter} courses yet
+              </p>
+              <p className="mt-1 text-xs text-[#64748B] dark:text-slate-400">
+                {courseFilter === "completed"
+                  ? "Complete all units of a subject to see it listed here."
+                  : "All your purchased subjects are completed!"}
+              </p>
+              <button
+                type="button"
+                onClick={() => setCourseFilter("all")}
+                className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              >
+                Show all courses
+              </button>
+            </div>
           )}
         </div>
-
-        {filteredSubjects.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
-            {filteredSubjects.map((subject, idx) => (
-              <BentoSubjectCard
-                key={subject.id}
-                subject={subject}
-                index={idx}
-                href={`/app/subjects/${subject.id}`}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-[22px] border border-dashed border-[#E2E8F0] dark:border-white/12 bg-white/80 dark:bg-[#161C26]/80 py-12 px-6 text-center">
-            <p className="text-sm font-semibold text-[#171B2A] dark:text-slate-100">
-              No {courseFilter} courses yet
-            </p>
-            <p className="mt-1 text-xs text-[#64748B] dark:text-slate-400">
-              {courseFilter === "completed"
-                ? "Complete all units of a subject to see it listed here."
-                : "All your semester subjects are completed!"}
-            </p>
-            <button
-              type="button"
-              onClick={() => setCourseFilter("all")}
-              className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              Show all courses
-            </button>
-          </div>
-        )}
       </div>
     );
   }
 
   if (activeTab === "notes") {
     return (
-      <div className="flex-1 flex flex-col">
-        <div className="flex items-baseline justify-between gap-3 mb-4">
-          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
-            Semester Notes
-          </h2>
-          <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-            {overallProgress.totalUnits} Total Units
-          </span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
-          {subjects.map((subject, idx) => (
-            <BentoSubjectCard
-              key={subject.id}
-              subject={subject}
-              index={idx}
-              href={`/app/subjects/${subject.id}/notes`}
-              ctaHint="Notes"
-            />
-          ))}
-        </div>
-      </div>
+      <FreeLibrarySection
+        mode="notes"
+        studentSemesterNumber={semesterNumber}
+        subjects={librarySubjects}
+      />
+    );
+  }
+
+  if (activeTab === "pyqs") {
+    return (
+      <FreeLibrarySection
+        mode="pyqs"
+        studentSemesterNumber={semesterNumber}
+        subjects={librarySubjects}
+      />
     );
   }
 
   if (activeTab === "videos") {
     return (
-      <div className="flex-1 flex flex-col">
-        <div className="flex items-baseline justify-between gap-3 mb-4">
-          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
-            Video Lectures
-          </h2>
-          <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-            Professor-Led
-          </span>
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="shrink-0 pb-2.5 sm:pb-3">
+          <div className="flex items-baseline justify-between gap-3 lg:min-h-[32px] lg:items-center lg:pr-[140px]">
+            <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
+              Video Lectures
+            </h2>
+            <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+              Professor-Led
+            </span>
+          </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
-          {subjects.map((subject, idx) => (
-            <BentoSubjectCard
-              key={subject.id}
-              subject={subject}
-              index={idx}
-              href={`/app/subjects/${subject.id}/videos`}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-2.5 sm:-mx-4 px-2.5 sm:px-4 pt-3.5 pb-4 sm:pb-6 flex flex-col">
+          {subjects.length === 0 ? (
+            <EmptyPurchasedCoursesState
+              title="Video Lectures are part of Qoncepto Courses"
+              description="Purchase a semester or full-year course to unlock professor-led video lectures for all included subjects."
+            />
+          ) : (
+            <PurchasedSubjectsGrid
+              subjects={subjects}
+              studentSemesterNumber={semesterNumber}
+              getHref={(subject) => `/app/subjects/${subject.id}/videos`}
               ctaHint="Lectures"
             />
-          ))}
+          )}
         </div>
       </div>
     );
   }
 
-  if (
-    activeTab === "pyqs" ||
-    activeTab === "ppts" ||
-    activeTab === "short-notes"
-  ) {
-    const meta = RESOURCE_META[activeTab];
-    const MetaIcon = meta.icon;
-
-    if (selectedResourceSubject) {
-      return (
-        <div className="flex-1 flex flex-col">
-          <button
-            type="button"
-            onClick={() =>
-              window.history.pushState(null, "", `/app/dashboard?tab=${activeTab}`)
-            }
-            className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-400 hover:text-[#171B2A] dark:hover:text-slate-100 transition-colors cursor-pointer mb-5"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to {meta.heading}</span>
-          </button>
-
-          <div className="flex-1 flex items-center justify-center py-6">
-            <div className="w-full max-w-lg rounded-[24px] bg-white dark:bg-[#161C26] border border-[#E2E8F0] dark:border-white/[0.08] p-6 sm:p-8 shadow-[0_8px_28px_-10px_rgba(15,23,42,0.06)] dark:shadow-none text-center">
-              <div
-                className={`mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] ${meta.iconBoxCls}`}
-              >
-                <MetaIcon className="h-5 w-5" />
-              </div>
-
-              <p className="mt-4 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-                {selectedResourceSubject.code} · Sem {semesterNumber}
-              </p>
-              <h2 className="mt-1 text-lg sm:text-xl font-extrabold tracking-[-0.02em] text-[#171B2A] dark:text-slate-100">
-                {meta.emptyTitle}
-              </h2>
-              <p className="mt-2 text-[13.5px] leading-relaxed text-[#64748B] dark:text-slate-400">
-                {meta.emptyBody(selectedResourceSubject.name)}
-              </p>
-
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                <Link
-                  href={`/app/subjects/${selectedResourceSubject.id}/notes`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#171B2A] dark:bg-[#FACC15] hover:bg-slate-800 dark:hover:bg-[#FDE047] px-4 py-2 text-xs font-semibold text-[#FEF08A] dark:text-slate-950 transition-colors"
-                >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  <span>Open Chapter Notes</span>
-                </Link>
-                <Link
-                  href={`/app/subjects/${selectedResourceSubject.id}/videos`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F8FAFC] dark:bg-[#1C2432] hover:bg-slate-100 dark:hover:bg-[#242F42] border border-[#E2E8F0] dark:border-white/10 px-4 py-2 text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-colors"
-                >
-                  <PlayCircle className="h-3.5 w-3.5 text-[#5B4DFF] dark:text-[#A5B4FC]" />
-                  <span>Video Lectures</span>
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
+  if (activeTab === "ppts" || activeTab === "short-notes") {
+    const meta = PAID_RESOURCE_META[activeTab];
 
     return (
-      <div className="flex-1 flex flex-col">
-        <div className="flex items-baseline justify-between gap-3 mb-4">
-          <h2 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
-            {meta.heading}
-          </h2>
-          <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-            {meta.subtitle}
-          </span>
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="shrink-0 pb-2.5 sm:pb-3">
+          <div className="flex items-baseline justify-between gap-3 lg:min-h-[32px] lg:items-center lg:pr-[140px]">
+            <h2 className="text-[24px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100 leading-tight">
+              {meta.heading}
+            </h2>
+            <span className="font-mono text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+              {meta.subtitle}
+            </span>
+          </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(225px,1fr))] auto-rows-fr gap-2.5 sm:gap-3.5 pb-3">
-          {subjects.map((subject, idx) => (
-            <BentoSubjectCard
-              key={subject.id}
-              subject={subject}
-              index={idx}
-              onSelect={() =>
-                window.history.pushState(
-                  null,
-                  "",
-                  `/app/dashboard?tab=${activeTab}&subject=${subject.id}`
-                )
-              }
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-2.5 sm:-mx-4 px-2.5 sm:px-4 pt-3.5 pb-4 sm:pb-6 flex flex-col">
+          {subjects.length === 0 ? (
+            <EmptyPurchasedCoursesState
+              title={`${meta.heading} require an active course`}
+              description={`Purchase a semester or full-year course to unlock ${meta.heading.toLowerCase()} for all included subjects.`}
+            />
+          ) : (
+            <PurchasedSubjectsGrid
+              subjects={subjects}
+              studentSemesterNumber={semesterNumber}
+              getHref={(subject) => `/app/subjects/${subject.id}/${activeTab}`}
               ctaHint={meta.ctaHint}
             />
-          ))}
+          )}
         </div>
       </div>
+    );
+  }
+
+  if (activeTab === "explore") {
+    return (
+      <ExploreCoursesSection
+        semesterNumber={semesterNumber}
+        courses={exploreCourses}
+      />
     );
   }
 

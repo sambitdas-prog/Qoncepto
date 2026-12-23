@@ -74,8 +74,11 @@ export async function GET(
     );
   }
 
-  // 3. Zero-Trust authorization: verified student, single-device lock, curriculum membership
-  const auth = await authorizeStudentUnitAccess({ unitId });
+  // 3. Zero-Trust authorization: verified student, single-device lock, Free Notes Library scope
+  const auth = await authorizeStudentUnitAccess({
+    unitId,
+    accessMode: "free_library",
+  });
   if (!auth.ok) {
     return buildBlockedHtmlResponse(auth.error, auth.status);
   }

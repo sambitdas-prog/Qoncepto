@@ -11,6 +11,7 @@ export type NoteUnit = {
   important_topics: string[] | null;
   thumbnail_url?: string | null;
   has_pdf?: boolean;
+  has_short_notes?: boolean;
 };
 
 export type Topic = {
@@ -23,6 +24,7 @@ export type Topic = {
   sort_order: number;
   start_page?: number | null;
   has_video?: boolean;
+  has_ppt?: boolean;
   video_title?: string | null;
   video_description?: string | null;
   video_thumbnail_url?: string | null;

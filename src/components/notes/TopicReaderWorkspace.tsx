@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SecurePdfCanvasViewer } from "@/components/notes/SecurePdfCanvasViewer";
 import type { NoteUnit, Topic } from "@/components/notes/UnitSection";
 import { issueUnitDrmTicket } from "@/app/app/subjects/[subjectId]/notes/actions";
@@ -95,6 +95,8 @@ export function TopicReaderWorkspace({
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [isPdfLoading, setIsPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const pdfRequestSeqRef = useRef(0);
+  const pdfAbortControllerRef = useRef<AbortController | null>(null);
 
   const currentTopicId = topic?.id ?? null;
   const isBookmarked = Boolean(
@@ -127,65 +129,107 @@ export function TopicReaderWorkspace({
    * 0ms topic page-jumping. Bytes stay in-memory only.
    */
   const loadSecuredUnitPdf = useCallback(async (unitId: string) => {
+    const reqSeq = ++pdfRequestSeqRef.current;
+    pdfAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    pdfAbortControllerRef.current = controller;
+    const isStale = () =>
+      controller.signal.aborted || pdfRequestSeqRef.current !== reqSeq;
+
     setIsPdfLoading(true);
     setPdfError(null);
     setPdfBytes(null);
     onPdfLoaded?.(false);
 
     try {
-      const ticketRes = await issueUnitDrmTicket(unitId);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const ticketRes = await issueUnitDrmTicket(unitId);
+          if (isStale()) return;
 
-      if (!ticketRes.ok || !ticketRes.url || !ticketRes.decryptionKey) {
-        setPdfError(
-          ticketRes.error || "Unable to authorize secure study notes."
-        );
-        return;
+          if (!ticketRes.ok || !ticketRes.url || !ticketRes.decryptionKey) {
+            setPdfError(
+              ticketRes.error || "Unable to authorize secure study notes."
+            );
+            return;
+          }
+
+          const response = await fetch(ticketRes.url, {
+            method: "GET",
+            headers: {
+              "X-Qoncepto-Viewer": "1",
+            },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (isStale()) return;
+
+          if (!response.ok) {
+            if ((response.status >= 500 || response.status === 429) && attempt === 0) {
+              await new Promise((r) => window.setTimeout(r, 250));
+              if (isStale()) return;
+              continue;
+            }
+            setPdfError(
+              response.status === 404
+                ? "No study notes have been uploaded for this chapter yet."
+                : "Could not load study notes. Your session or one-time stream ticket may have expired."
+            );
+            return;
+          }
+
+          const encryptedBuffer = await response.arrayBuffer();
+          if (isStale()) return;
+          const decryptedBytes = await decryptUnitPdfPayload(
+            encryptedBuffer,
+            ticketRes.decryptionKey
+          );
+          if (isStale()) return;
+          setPdfBytes(decryptedBytes);
+          onPdfLoaded?.(true);
+          return;
+        } catch {
+          if (isStale()) return;
+          if (attempt === 0) {
+            await new Promise((r) => window.setTimeout(r, 250));
+            if (isStale()) return;
+            continue;
+          }
+          setPdfError("Network error while loading secured study notes.");
+          return;
+        }
       }
-
-      const response = await fetch(ticketRes.url, {
-        method: "GET",
-        headers: {
-          "X-Qoncepto-Viewer": "1",
-        },
-        cache: "no-store",
-      });
-
-      if (!response.ok) {
-        setPdfError(
-          response.status === 404
-            ? "No study notes have been uploaded for this chapter yet."
-            : "Could not load study notes. Your session or one-time stream ticket may have expired."
-        );
-        return;
-      }
-
-      const encryptedBuffer = await response.arrayBuffer();
-      const decryptedBytes = await decryptUnitPdfPayload(
-        encryptedBuffer,
-        ticketRes.decryptionKey
-      );
-      setPdfBytes(decryptedBytes);
-      onPdfLoaded?.(true);
-    } catch {
-      setPdfError("Network error while loading secured study notes.");
     } finally {
-      setIsPdfLoading(false);
+      if (pdfRequestSeqRef.current === reqSeq) {
+        setIsPdfLoading(false);
+      }
     }
   }, [onPdfLoaded]);
 
   // Fetch the combined Chapter PDF ONCE per unit (never re-fetch when clicking topics!)
   useEffect(() => {
+    let cancelled = false;
     if (!unit.id) {
       queueMicrotask(() => {
+        if (cancelled) return;
         setPdfBytes(null);
         setPdfError(null);
         setIsPdfLoading(false);
       });
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     queueMicrotask(() => {
+      if (cancelled) return;
       void loadSecuredUnitPdf(unit.id);
     });
+    return () => {
+      cancelled = true;
+      pdfRequestSeqRef.current += 1;
+      pdfAbortControllerRef.current?.abort();
+      pdfAbortControllerRef.current = null;
+    };
   }, [unit.id, loadSecuredUnitPdf]);
 
   return (

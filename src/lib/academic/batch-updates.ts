@@ -1,5 +1,9 @@
+import { getStudentActiveEntitlements } from "@/lib/academic/entitlements";
 import type { SubjectUpdateItem, SubjectUpdateType } from "@/lib/academic/feed-store";
-import type { CurriculumSubject } from "@/lib/academic/student-context";
+import type {
+  CurriculumSubject,
+  StudentAcademicContext,
+} from "@/lib/academic/student-context";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export interface StudentBatchUpdatesResult {
@@ -8,14 +12,6 @@ export interface StudentBatchUpdatesResult {
   hasSemesterBatch: boolean;
   purchasedSubjectIds: string[];
   updates: SubjectUpdateItem[];
-}
-
-interface EntitlementRow {
-  semester_number: number | null;
-  semester_numbers: number[] | null;
-  subject_id: string | null;
-  starts_at: string | null;
-  expires_at: string | null;
 }
 
 interface BroadcastRow {
@@ -56,6 +52,15 @@ function buildUpdateHref(
   if (type === "notes" && unitNumber) {
     return `/app/subjects/${subjectId}/notes/${unitNumber}`;
   }
+  if (type === "short_notes" && unitNumber) {
+    return `/app/subjects/${subjectId}/short-notes/${unitNumber}`;
+  }
+  if (type === "ppt" && unitNumber && topicId) {
+    return `/app/subjects/${subjectId}/ppts/${unitNumber}/${topicId}`;
+  }
+  if (type === "ppt" && unitNumber) {
+    return `/app/subjects/${subjectId}/ppts/${unitNumber}`;
+  }
   return `/app/subjects/${subjectId}`;
 }
 
@@ -72,7 +77,8 @@ function buildUpdateHref(
 export async function getStudentBatchUpdates(
   userId: string,
   semesterNumber: number,
-  subjects: CurriculumSubject[]
+  subjects: CurriculumSubject[],
+  context?: StudentAcademicContext
 ): Promise<StudentBatchUpdatesResult> {
   if (!userId || subjects.length === 0) {
     return {
@@ -95,14 +101,9 @@ export async function getStudentBatchUpdates(
     }
     const nowMs = Date.now();
 
-    // 1. Verify active purchased batch entitlements for this student
-    const { data: entitlementRows, error: entError } = await admin
-      .from("user_entitlements")
-      .select("semester_number, semester_numbers, subject_id, starts_at, expires_at")
-      .eq("user_id", userId)
-      .eq("status", "active");
-
-    if (entError || !entitlementRows || entitlementRows.length === 0) {
+    // 1. Verify active purchased batch entitlements scoped to the student's academic context
+    const entitlements = await getStudentActiveEntitlements(userId, context);
+    if (!entitlements.hasAnyPurchase) {
       return {
         hasPurchasedBatch: false,
         hasSemesterBatch: false,
@@ -111,38 +112,15 @@ export async function getStudentBatchUpdates(
       };
     }
 
-    const activeEntitlements = (entitlementRows as EntitlementRow[]).filter((row) => {
-      const startsOk = !row.starts_at || Date.parse(row.starts_at) <= nowMs;
-      const expiresOk = !row.expires_at || Date.parse(row.expires_at) > nowMs;
-      return startsOk && expiresOk;
-    });
+    const purchasedSemSet = new Set(entitlements.purchasedSemesters);
+    const hasSemesterBatch = purchasedSemSet.size > 0;
+    const directSubjectSet = new Set(entitlements.directSubjectIds);
 
-    if (activeEntitlements.length === 0) {
-      return {
-        hasPurchasedBatch: false,
-        hasSemesterBatch: false,
-        purchasedSubjectIds: [],
-        updates: [],
-      };
-    }
-
-    // Determine which of the student's current semester subjects are covered by purchased batches
-    const hasSemesterBatch = activeEntitlements.some(
-      (e) =>
-        e.semester_number === semesterNumber ||
-        (Array.isArray(e.semester_numbers) &&
-          e.semester_numbers.includes(semesterNumber))
+    const purchasedSubjects = subjects.filter(
+      (s) =>
+        directSubjectSet.has(s.id) ||
+        purchasedSemSet.has(s.semesterNumber ?? semesterNumber)
     );
-
-    const directSubjectSet = new Set(
-      activeEntitlements
-        .map((e) => e.subject_id)
-        .filter((id): id is string => Boolean(id))
-    );
-
-    const purchasedSubjects = hasSemesterBatch
-      ? subjects
-      : subjects.filter((s) => directSubjectSet.has(s.id));
 
     if (purchasedSubjects.length === 0) {
       return {
@@ -202,7 +180,7 @@ export async function getStudentBatchUpdates(
         .order("updated_at", { ascending: false })
         .limit(6),
       admin
-        .from("subject_note_topics")
+        .from("subject_video_paths")
         .select(
           "id, subject_id, note_unit_id, title, video_title, video_storage_path, updated_at, unit:subject_note_units(unit_number)"
         )

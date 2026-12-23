@@ -2,13 +2,13 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, BookOpen } from "lucide-react";
 
-import {
-  createServerSupabaseClient,
-  getAuthenticatedUser,
-} from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { checkStudentSubjectEntitlement } from "@/lib/academic/entitlements";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
-import { getTopicCountsByUnitIds } from "@/lib/dal/content-access";
-import { isValidUuidLike } from "@/lib/security/crypto-edge";
+import {
+  getAuthorizedSubjectWithUnits,
+  getTopicCountsByUnitIds,
+} from "@/lib/dal/content-access";
 import {
   ChaptersGridClient,
   type ChapterGridItem,
@@ -21,12 +21,6 @@ type PageProps = {
   }>;
 };
 
-type UnitSummaryRow = {
-  id: string;
-  unit_number: number;
-  title: string;
-};
-
 export default async function NotesChaptersPage({ params }: PageProps) {
   const user = await getAuthenticatedUser();
 
@@ -34,12 +28,8 @@ export default async function NotesChaptersPage({ params }: PageProps) {
     redirect("/sign-in");
   }
 
-  const { subjectId } = await params;
-  if (!isValidUuidLike(subjectId)) {
-    notFound();
-  }
-  const [supabase, context] = await Promise.all([
-    createServerSupabaseClient(),
+  const [{ subjectId }, context] = await Promise.all([
+    params,
     getStudentAcademicContext(user.id),
   ]);
 
@@ -47,45 +37,23 @@ export default async function NotesChaptersPage({ params }: PageProps) {
     redirect("/onboarding");
   }
 
-  const { university, course, department, semester } = context;
-
-  // Parallelize subject lookup, curriculum access authorization, and active chapter units
-  const [subjectRes, accessRes, unitsRes] = await Promise.all([
-    supabase
-      .from("subjects")
-      .select("id, code, name, category")
-      .eq("id", subjectId)
-      .eq("is_active", true)
-      .maybeSingle(),
-    supabase
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("subject_note_units")
-      .select("id, unit_number, title")
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("unit_number", { ascending: true }),
+  const [authorized, entitlement] = await Promise.all([
+    getAuthorizedSubjectWithUnits(subjectId, context, {
+      accessMode: "free_library",
+    }),
+    checkStudentSubjectEntitlement(user.id, subjectId, context),
   ]);
+  if (!authorized) {
+    notFound();
+  }
 
-  if (subjectRes.error) throw new Error(subjectRes.error.message);
-  if (!subjectRes.data) notFound();
-  const subject = subjectRes.data;
-
-  if (accessRes.error) throw new Error(accessRes.error.message);
-  if (!accessRes.data) notFound();
-
-  if (unitsRes.error) throw new Error(unitsRes.error.message);
-  const units = (unitsRes.data ?? []) as UnitSummaryRow[];
+  const { subject, units, semesterNumber } = authorized;
+  const backHref = entitlement.allowed
+    ? `/app/subjects/${subject.id}`
+    : "/app/dashboard?tab=notes";
+  const backLabel = entitlement.allowed
+    ? "Back to Subject"
+    : "Back to Semester Notes";
 
   // Lightweight topic count lookup per chapter via Zero-Trust server DAL
   const topicCountsByUnit =
@@ -103,24 +71,24 @@ export default async function NotesChaptersPage({ params }: PageProps) {
   return (
     <PageTransition>
       {chapters.length === 0 ? (
-        <div className="flex flex-1 min-h-[340px] items-center justify-center rounded-[24px] border border-dashed border-[#E2E8F0] bg-white">
+        <div className="flex flex-1 min-h-[340px] items-center justify-center">
           <div className="max-w-sm px-6 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-emerald-50 text-emerald-600">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
               <BookOpen className="h-5 w-5" />
             </div>
-            <h2 className="mt-4 text-lg font-extrabold text-[#171B2A]">
+            <h2 className="mt-4 text-lg font-extrabold text-[#171B2A] dark:text-slate-100">
               Notes are not uploaded yet
             </h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-[#64748B]">
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#64748B] dark:text-slate-400">
               Chapter notes for {subject.name} have not been uploaded yet. Once
               uploaded, you can access them right from here.
             </p>
             <Link
-              href={`/app/subjects/${subject.id}`}
-              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-[#171B2A] transition-colors hover:bg-slate-100"
+              href={backHref}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#1C2432] px-4 py-2 text-xs font-semibold text-[#171B2A] dark:text-slate-100 transition-colors hover:bg-slate-100 dark:hover:bg-[#242F42]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Subject</span>
+              <span>{backLabel}</span>
             </Link>
           </div>
         </div>
@@ -129,7 +97,7 @@ export default async function NotesChaptersPage({ params }: PageProps) {
           subjectId={subject.id}
           subjectCode={subject.code}
           subjectName={subject.name}
-          semesterNumber={semester.semester_number}
+          semesterNumber={semesterNumber}
           chapters={chapters}
         />
       )}

@@ -180,11 +180,11 @@ export function ProfileSubjectsTab() {
         </div>
 
         {subjects.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-8 text-center">
-            <div className="mx-auto w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2.5">
+          <div className="py-10 px-6 text-center">
+            <div className="mx-auto w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-2.5">
               <BookOpen className="h-5 w-5" />
             </div>
-            <p className="text-xs font-bold text-slate-800">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
               No subjects mapped yet
             </p>
             <p className="text-[11px] text-slate-400 mt-1">

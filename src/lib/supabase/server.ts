@@ -6,6 +6,7 @@ import {
   DEVICE_COOKIE_NAME,
   checkVerifiedStudentIdentity,
   isSupabaseSessionCookieName,
+  isTransientSupabaseAuthError,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import type { QonceptoJwtPayload } from "@/lib/supabase/jwt";
@@ -102,10 +103,17 @@ export const getAuthenticatedUser = cache(
       }
 
       const supabase = await createServerSupabaseClient();
-      const {
+      let {
         data: { user },
         error,
       } = await supabase.auth.getUser();
+
+      if ((!user || error) && isTransientSupabaseAuthError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const retryRes = await supabase.auth.getUser();
+        user = retryRes.data.user;
+        error = retryRes.error;
+      }
 
       if (error || !user) {
         return null;

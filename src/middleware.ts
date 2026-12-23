@@ -6,6 +6,7 @@ import {
   RECOVERY_FLOW_COOKIE_NAME,
   checkVerifiedStudentIdentity,
   isSupabaseSessionCookieName,
+  isTransientSupabaseAuthError,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 
@@ -23,7 +24,7 @@ const PUBLIC_STATIC_ROUTES = new Set([
   "/terms",
 ]);
 
-function buildReportOnlyCsp(): string {
+function buildContentSecurityPolicy(): string {
   const supabaseOrigin = getTrustedOriginFromUrl(
     process.env.NEXT_PUBLIC_SUPABASE_URL
   );
@@ -42,14 +43,10 @@ function buildReportOnlyCsp(): string {
     supabaseWsOrigin,
     mediaGatekeeperOrigin,
     "https://cloudflareinsights.com",
-  ].filter(Boolean);
-
-  const imgSources = [
-    "'self'",
-    "data:",
-    "blob:",
-    supabaseOrigin,
-    "https://lh3.googleusercontent.com",
+    "https://api.iconify.design",
+    "https://api.simplesvg.com",
+    "https://api.unisvg.com",
+    "https://*.cashfree.com",
   ].filter(Boolean);
 
   const mediaSources = ["'self'", "blob:", mediaGatekeeperOrigin].filter(
@@ -58,26 +55,26 @@ function buildReportOnlyCsp(): string {
 
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isDev ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline'",
-    `img-src ${imgSources.join(" ")}`,
-    "font-src 'self' data:",
+    `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://sdk.cashfree.com${isDev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data: https://fonts.gstatic.com",
     `connect-src ${connectSources.join(" ")}`,
     `media-src ${mediaSources.join(" ")}`,
-    "frame-src 'self' blob:",
+    "frame-src 'self' blob: https://*.cashfree.com",
     "worker-src 'self' blob:",
     "child-src 'self' blob:",
     "object-src 'self' blob:",
     "base-uri 'self'",
-    "form-action 'self'",
+    "form-action 'self' https://*.cashfree.com",
     "frame-ancestors 'self'",
   ];
 
   return directives.join("; ");
 }
 
-function attachCspReportOnly(response: NextResponse): NextResponse {
-  response.headers.set("Content-Security-Policy-Report-Only", buildReportOnlyCsp());
+function attachCsp(response: NextResponse): NextResponse {
+  response.headers.set("Content-Security-Policy", buildContentSecurityPolicy());
   return response;
 }
 
@@ -93,7 +90,7 @@ function redirectWithCookies(
   for (const cookie of sourceResponse.cookies.getAll()) {
     redirectRes.cookies.set(cookie);
   }
-  return attachCspReportOnly(redirectRes);
+  return attachCsp(redirectRes);
 }
 
 function clearAuthCookiesOnResponse(
@@ -124,7 +121,7 @@ export async function middleware(request: NextRequest) {
   // Fast-path for public static policy/company documents: attach CSP headers without
   // blocking on a remote Supabase Auth round-trip (zero user data on these routes).
   if (PUBLIC_STATIC_ROUTES.has(pathname)) {
-    return attachCspReportOnly(supabaseResponse);
+    return attachCsp(supabaseResponse);
   }
 
   const isProtectedRoute = PROTECTED_PREFIXES.some(
@@ -150,7 +147,7 @@ export async function middleware(request: NextRequest) {
         },
       });
     }
-    return attachCspReportOnly(supabaseResponse);
+    return attachCsp(supabaseResponse);
   }
 
   const isServerAction =
@@ -173,7 +170,7 @@ export async function middleware(request: NextRequest) {
   if (pathname === "/" && hasCallbackParams) {
     const callbackUrl = request.nextUrl.clone();
     callbackUrl.pathname = "/auth/callback";
-    return attachCspReportOnly(NextResponse.redirect(callbackUrl));
+    return attachCsp(NextResponse.redirect(callbackUrl));
   }
 
   if (
@@ -185,7 +182,7 @@ export async function middleware(request: NextRequest) {
     if (!callbackUrl.searchParams.has("next")) {
       callbackUrl.searchParams.set("next", "/reset-password");
     }
-    return attachCspReportOnly(NextResponse.redirect(callbackUrl));
+    return attachCsp(NextResponse.redirect(callbackUrl));
   }
 
   // If a password recovery flow cookie is active and Supabase redirected to "/" or "/app/*",
@@ -200,7 +197,7 @@ export async function middleware(request: NextRequest) {
     resetUrl.pathname = "/reset-password";
     const res = NextResponse.redirect(resetUrl);
     res.cookies.delete(RECOVERY_FLOW_COOKIE_NAME);
-    return attachCspReportOnly(res);
+    return attachCsp(res);
   }
 
   const allCookies = request.cookies.getAll();
@@ -214,9 +211,9 @@ export async function middleware(request: NextRequest) {
       const redirectUrl = request.nextUrl.clone();
       redirectUrl.pathname = "/sign-in";
       redirectUrl.search = "";
-      return attachCspReportOnly(NextResponse.redirect(redirectUrl));
+      return attachCsp(NextResponse.redirect(redirectUrl));
     }
-    return attachCspReportOnly(supabaseResponse);
+    return attachCsp(supabaseResponse);
   }
 
   // Active or pending session detected: cryptographically validate & refresh token
@@ -239,9 +236,39 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const {
+  const isPrefetchRequest =
+    request.headers.get("next-router-prefetch") === "1" ||
+    request.headers.get("purpose") === "prefetch";
+
+  let {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
+
+  // Retry once on transient network/5xx/429/refresh-race blips before treating
+  // the session as unreachable, and NEVER wipe cookies on transient failures.
+  if (!user && isTransientSupabaseAuthError(authError)) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const retryRes = await supabase.auth.getUser();
+    user = retryRes.data.user;
+    authError = retryRes.error;
+  }
+
+  if (!user && isTransientSupabaseAuthError(authError)) {
+    if (isProtectedRoute) {
+      return new NextResponse(
+        "Temporary connection issue verifying your session. Please retry.",
+        {
+          status: 503,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": "1",
+          },
+        }
+      );
+    }
+    return attachCsp(supabaseResponse);
+  }
 
   // 0a. Reject anonymous, unconfirmed, or disposable-email accounts
   if (user) {
@@ -260,7 +287,7 @@ export async function middleware(request: NextRequest) {
         return res;
       }
       clearAuthCookiesOnResponse(supabaseResponse, allCookies);
-      return attachCspReportOnly(supabaseResponse);
+      return attachCsp(supabaseResponse);
     }
   }
 
@@ -293,6 +320,13 @@ export async function middleware(request: NextRequest) {
 
   // 1. Intercept invalid session visitors trying to access protected academic routes
   if (isProtectedRoute && !user) {
+    // Background hover/link prefetches must NEVER wipe active browser cookies
+    if (isPrefetchRequest) {
+      return new NextResponse(null, {
+        status: 401,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/sign-in";
     redirectUrl.search = "";
@@ -315,7 +349,7 @@ export async function middleware(request: NextRequest) {
     return redirectWithCookies(redirectUrl, supabaseResponse);
   }
 
-  return attachCspReportOnly(supabaseResponse);
+  return attachCsp(supabaseResponse);
 }
 
 export default middleware;

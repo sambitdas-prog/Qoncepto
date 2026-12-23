@@ -14,7 +14,27 @@ import {
   validateTopicVideoStoragePath,
 } from "@/lib/notes/r2-storage";
 import { syncTopicVideoDuration } from "@/lib/notes/video-duration";
+import { constantTimeEqual, sha256Hex } from "@/lib/security/crypto-edge";
+import { DEVICE_COOKIE_NAME } from "@/lib/security/device-session";
 import { runBackgroundTask } from "@/lib/security/runtime-bg";
+
+type CachedVideoSession = {
+  userId: string;
+  deviceBindingHash: string;
+  topicId: string;
+  videoBucket: string;
+  videoPath: string;
+  expiresAtMs: number;
+};
+
+const SEGMENT_SESSION_TTL_MS = 10 * 60 * 1000;
+const MAX_SEGMENT_SESSIONS = 500;
+const globalForVideoSessions = globalThis as unknown as {
+  __QONCEPTO_VIDEO_SESSIONS__?: Map<string, CachedVideoSession>;
+};
+const VERIFIED_SEGMENT_SESSIONS =
+  globalForVideoSessions.__QONCEPTO_VIDEO_SESSIONS__ ??
+  (globalForVideoSessions.__QONCEPTO_VIDEO_SESSIONS__ = new Map());
 
 /**
  * Strictly non-shareable and non-downloadable Video Lecture Stream Gatekeeper.
@@ -26,6 +46,7 @@ export async function GET(
 ) {
   const { topicId } = await context.params;
   const ticket = request.nextUrl.searchParams.get("ticket");
+  const segmentParam = request.nextUrl.searchParams.get("segment");
 
   // 1. Block direct browser navigation or copy-pasted URLs (only allow <video> element or fetch player)
   const secFetchDest = request.headers.get("sec-fetch-dest");
@@ -48,68 +69,130 @@ export async function GET(
     );
   }
 
-  // 2. Zero-Trust authorization: verified student, single-device lock, curriculum membership
-  const auth = await authorizeStudentTopicAccess({
-    topicId,
-    intent: "video",
-  });
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  let authorizedTopicId = topicId;
+  let videoPath = "";
+  let videoBucket = "videos-bucket";
+  let usedFastPath = false;
+
+  // Fast-path for already-authorized HLS segments: skip repeated Supabase lookups
+  // while keeping strict HttpOnly device-cookie + HMAC ticket verification (<1 ms).
+  if (
+    segmentParam !== null &&
+    !segmentParam.toLowerCase().endsWith(".m3u8") &&
+    ticket
+  ) {
+    const cached = VERIFIED_SEGMENT_SESSIONS.get(`${topicId}:${ticket}`);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      const rawDeviceCookie = request.cookies
+        .get(DEVICE_COOKIE_NAME)
+        ?.value?.trim();
+      if (rawDeviceCookie && rawDeviceCookie.length >= 16) {
+        const cookieHash = (await sha256Hex(rawDeviceCookie)).toLowerCase();
+        if (
+          constantTimeEqual(
+            cookieHash,
+            cached.deviceBindingHash.toLowerCase()
+          ) &&
+          verifyAndConsumeDrmTicket({
+            ticket,
+            expectedUserId: cached.userId,
+            expectedDeviceToken: cached.deviceBindingHash,
+            expectedTopicId: cached.topicId,
+            expectedIntent: "video",
+            consumeNonce: false,
+          }).valid
+        ) {
+          authorizedTopicId = cached.topicId;
+          videoPath = cached.videoPath;
+          videoBucket = cached.videoBucket;
+          usedFastPath = true;
+        }
+      }
+    }
   }
 
-  // 3. Verify device-bound HMAC ticket (tied to tamper-proof `deviceBindingHash`)
-  const verification = verifyAndConsumeDrmTicket({
-    ticket,
-    expectedUserId: auth.user.id,
-    expectedDeviceToken: auth.user.deviceBindingHash,
-    expectedTopicId: auth.topic.id,
-    expectedIntent: "video",
-    consumeNonce: false, // Allow range/segment requests during active VOD session on the same device
-  });
+  if (!usedFastPath) {
+    // 2. Zero-Trust authorization: verified student, single-device lock, curriculum membership
+    const auth = await authorizeStudentTopicAccess({
+      topicId,
+      intent: "video",
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
 
-  if (!verification.valid) {
-    return NextResponse.json(
-      { error: verification.reason || "Invalid video ticket." },
-      { status: 403 }
-    );
-  }
-
-  const rawVideoPath =
-    auth.topic.video_storage_path ||
-    buildCanonicalR2VideoPath({
-      universityShortName: auth.universityShortName,
-      subjectCode: auth.subject.code || "subject",
-      unitNumber: auth.unit.unit_number ?? 1,
-      unitTitle: auth.unit.title || "module",
-      topicNumber: auth.topic.topic_number || "1.1",
-      topicTitle: auth.topic.title || "lecture",
+    // 3. Verify device-bound HMAC ticket (tied to tamper-proof `deviceBindingHash`)
+    const verification = verifyAndConsumeDrmTicket({
+      ticket,
+      expectedUserId: auth.user.id,
+      expectedDeviceToken: auth.user.deviceBindingHash,
+      expectedTopicId: auth.topic.id,
+      expectedIntent: "video",
+      consumeNonce: false, // Allow range/segment requests during active VOD session on the same device
     });
 
-  // Final defense-in-depth gate: guarantee the resolved R2 key strictly lives inside
-  // this subject's own `subject_code` directory (and chapter unit folder when present).
-  const pathCheck = validateTopicVideoStoragePath({
-    storagePath: rawVideoPath,
-    subjectCode: auth.subject.code,
-    unitNumber: auth.unit.unit_number,
-  });
-  if (!pathCheck.valid || !pathCheck.normalizedPath) {
-    return NextResponse.json(
-      {
-        error:
-          pathCheck.reason ||
-          "Access denied: Video storage path does not belong to this subject.",
-      },
-      { status: 403 }
-    );
-  }
-  const videoPath = pathCheck.normalizedPath;
+    if (!verification.valid) {
+      return NextResponse.json(
+        { error: verification.reason || "Invalid video ticket." },
+        { status: 403 }
+      );
+    }
 
-  const videoBucket = auth.topic.video_storage_bucket || "videos-bucket";
+    const rawVideoPath =
+      auth.topic.video_storage_path ||
+      buildCanonicalR2VideoPath({
+        universityShortName: auth.universityShortName,
+        subjectCode: auth.subject.code || "subject",
+        unitNumber: auth.unit.unit_number ?? 1,
+        unitTitle: auth.unit.title || "module",
+        topicNumber: auth.topic.topic_number || "1.1",
+        topicTitle: auth.topic.title || "lecture",
+      });
+
+    // Final defense-in-depth gate: guarantee the resolved R2 key strictly lives inside
+    // this subject's own `subject_code` directory (and chapter unit folder when present).
+    const pathCheck = validateTopicVideoStoragePath({
+      storagePath: rawVideoPath,
+      subjectCode: auth.subject.code,
+      unitNumber: auth.unit.unit_number,
+    });
+    if (!pathCheck.valid || !pathCheck.normalizedPath) {
+      return NextResponse.json(
+        {
+          error:
+            pathCheck.reason ||
+            "Access denied: Video storage path does not belong to this subject.",
+        },
+        { status: 403 }
+      );
+    }
+
+    authorizedTopicId = auth.topic.id;
+    videoPath = pathCheck.normalizedPath;
+    videoBucket = auth.topic.video_storage_bucket || "videos-bucket";
+
+    if (ticket && isHlsManifestPath(videoPath)) {
+      const nowMs = Date.now();
+      if (VERIFIED_SEGMENT_SESSIONS.size >= MAX_SEGMENT_SESSIONS) {
+        for (const [k, entry] of VERIFIED_SEGMENT_SESSIONS.entries()) {
+          if (entry.expiresAtMs <= nowMs) {
+            VERIFIED_SEGMENT_SESSIONS.delete(k);
+          }
+        }
+      }
+      VERIFIED_SEGMENT_SESSIONS.set(`${topicId}:${ticket}`, {
+        userId: auth.user.id,
+        deviceBindingHash: auth.user.deviceBindingHash,
+        topicId: auth.topic.id,
+        videoBucket,
+        videoPath,
+        expiresAtMs: nowMs + SEGMENT_SESSION_TTL_MS,
+      });
+    }
+  }
 
   // 4. Adaptive HLS delivery (.m3u8 master/media manifests & .ts/.m4s/.mp4/.key segments)
   if (isHlsManifestPath(videoPath)) {
-    const segmentParam = request.nextUrl.searchParams.get("segment");
-
     if (segmentParam !== null) {
       if (!isSafeHlsSegmentName(segmentParam)) {
         return NextResponse.json(
@@ -136,7 +219,7 @@ export async function GET(
         const rawChildManifest = await new Response(childStream.body).text();
         try {
           await syncTopicVideoDuration(
-            auth.topic.id,
+            authorizedTopicId,
             parseHlsPlaylistDurationSeconds(rawChildManifest)
           );
         } catch {
@@ -145,7 +228,7 @@ export async function GET(
 
         const rewrittenChild = rewriteHlsManifestSegments(
           rawChildManifest,
-          auth.topic.id,
+          authorizedTopicId,
           ticket || ""
         );
 
@@ -267,7 +350,7 @@ export async function GET(
     // watch-hour heartbeat cap. Edge-cache marker makes this a no-op on repeat loads.
     try {
       await syncTopicVideoDuration(
-        auth.topic.id,
+        authorizedTopicId,
         parseHlsPlaylistDurationSeconds(rawManifest)
       );
     } catch {
@@ -276,7 +359,7 @@ export async function GET(
 
     const rewrittenManifest = rewriteHlsManifestSegments(
       rawManifest,
-      auth.topic.id,
+      authorizedTopicId,
       ticket || ""
     );
 

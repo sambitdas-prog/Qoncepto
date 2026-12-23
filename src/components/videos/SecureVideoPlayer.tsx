@@ -138,7 +138,7 @@ export function SecureVideoPlayer({
 
   if (!topic) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+      <div className="py-12 px-6 text-center">
         <p className="text-sm font-semibold text-slate-600">
           Select a topic from the chapter outline to start watching.
         </p>
@@ -249,7 +249,7 @@ export function SecureVideoPlayer({
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <Link
                 href={notesHref}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-[#FACC15] hover:bg-slate-800 dark:hover:bg-[#FDE047] px-3.5 py-2 text-xs font-medium text-white dark:text-slate-950 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#5B4DFF] hover:bg-[#4636E3] dark:bg-[#FACC15] dark:hover:bg-[#FDE047] px-3.5 py-2 text-xs font-medium text-white dark:text-slate-950 transition-colors"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>Open Notes</span>

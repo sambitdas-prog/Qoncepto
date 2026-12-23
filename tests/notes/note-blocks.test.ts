@@ -4,6 +4,10 @@ import {
   verifyAndConsumeDrmTicket,
 } from "@/lib/notes/drm-ticket";
 import {
+  buildCanonicalR2PyqPath,
+  buildCanonicalR2ShortNotesPath,
+  buildCanonicalR2TopicPartPptPath,
+  buildCanonicalR2TopicVideoPartPrefix,
   buildCanonicalR2UnitNotePath,
   buildCanonicalR2VideoPath,
   toStorageSlug,
@@ -122,6 +126,60 @@ describe("Notes & R2 Storage Contracts", () => {
     expect(videoPath).toBe(
       "makaut/pcc_cs301/unit_2_stacks_and_queues/lecture_2_1_stack_adt.mp4"
     );
+
+    const partPrefix = buildCanonicalR2TopicVideoPartPrefix({
+      universityShortName: "MAKAUT",
+      subjectCode: "BS-CH101",
+      unitNumber: 1,
+      unitTitle: "Atomic and Molecular Structure",
+      topicNumber: "1.1",
+      topicTitle: "Schrodinger Equation",
+      partNumber: 2,
+      version: 1,
+    });
+    expect(partPrefix).toBe(
+      "makaut/bs_ch101/unit_1_atomic_and_molecular_structure/topic_1_1_schrodinger_equation/part_2/v1/"
+    );
+    expect(
+      validateTopicVideoStoragePath({
+        storagePath: `${partPrefix}master.m3u8`,
+        subjectCode: "BS-CH101",
+        unitNumber: 1,
+      }).valid
+    ).toBe(true);
+
+    expect(
+      buildCanonicalR2TopicPartPptPath({
+        universityShortName: "MAKAUT",
+        subjectCode: "BS-CH101",
+        unitNumber: 1,
+        unitTitle: "Atomic and Molecular Structure",
+        topicNumber: "1.1",
+        topicTitle: "Schrodinger Equation",
+        partNumber: 2,
+      })
+    ).toBe(
+      "makaut/bs_ch101/unit_1_atomic_and_molecular_structure/topic_1_1_schrodinger_equation/part_2/slides.pdf"
+    );
+
+    expect(
+      buildCanonicalR2ShortNotesPath({
+        universityShortName: "MAKAUT",
+        subjectCode: "BS-CH101",
+        unitNumber: 1,
+        unitTitle: "Atomic and Molecular Structure",
+      })
+    ).toBe(
+      "makaut/bs_ch101/unit_1_atomic_and_molecular_structure/unit_1_short_notes.pdf"
+    );
+
+    expect(
+      buildCanonicalR2PyqPath({
+        universityShortName: "MAKAUT",
+        subjectCode: "BS-CH101",
+        examYear: 2025,
+      })
+    ).toBe("makaut/bs_ch101/pyq_2025.pdf");
   });
 
   it("validates HLS manifest rewriting (including ABR child playlists), safe segment names, and Gatekeeper HMAC URL signing", () => {

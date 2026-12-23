@@ -38,7 +38,11 @@ export type ChapterGridItem = {
   title: string;
   topicsCount: number;
   videosCount?: number;
+  pptsCount?: number;
+  hasShortNotes?: boolean;
 };
+
+type ChaptersGridMode = "notes" | "videos" | "short-notes" | "ppts";
 
 type ChaptersGridClientProps = {
   subjectId: string;
@@ -46,7 +50,7 @@ type ChaptersGridClientProps = {
   subjectName: string;
   semesterNumber: number;
   chapters: ChapterGridItem[];
-  mode?: "notes" | "videos";
+  mode?: ChaptersGridMode;
 };
 
 type IconKey =
@@ -180,11 +184,14 @@ function ChapterCardBody({
   chapterIndex: number;
   subjectId: string;
   isCompleted: boolean;
-  mode: "notes" | "videos";
+  mode: ChaptersGridMode;
 }) {
   const { pending } = useLinkStatus();
   const isVideosMode = mode === "videos";
+  const isPptsMode = mode === "ppts";
+  const isShortNotesMode = mode === "short-notes";
   const videosCount = chapter.videosCount ?? 0;
+  const pptsCount = chapter.pptsCount ?? 0;
   const paddedNumber = String(chapter.unit_number).padStart(2, "0");
   const palette = getChapterAccentPalette(
     chapterIndex,
@@ -233,24 +240,30 @@ function ChapterCardBody({
                 <ChapterIcon title={chapter.title} index={chapterIndex} />
               </span>
 
-              {isVideosMode ? (
-                videosCount > 0 ? (
-                  <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-amber-200/70 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                    <PlayCircle className="h-2.5 w-2.5" />
-                    Ready
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center rounded-full border border-slate-200/70 dark:border-white/10 bg-slate-50 dark:bg-white/[0.05] px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Soon
-                  </span>
-                )
-              ) : (
-                isCompleted && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                    Done
-                  </span>
-                )
-              )}
+              {isVideosMode
+                ? videosCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-amber-200/70 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      <PlayCircle className="h-2.5 w-2.5" />
+                      Ready
+                    </span>
+                  )
+                : isPptsMode
+                  ? pptsCount > 0 && (
+                      <span className="inline-flex items-center gap-0.5 sm:gap-1 rounded-full border border-sky-200/70 dark:border-sky-400/35 bg-sky-50 dark:bg-sky-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                        Ready
+                      </span>
+                    )
+                  : isShortNotesMode
+                    ? chapter.hasShortNotes && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200/70 dark:border-rose-400/35 bg-rose-50 dark:bg-rose-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                          Ready
+                        </span>
+                      )
+                    : isCompleted && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                          Done
+                        </span>
+                      )}
             </div>
 
             {/* Chapter Title */}
@@ -272,6 +285,10 @@ function ChapterCardBody({
                     {videosCount === 1 ? "Lecture" : "Lectures"}
                   </span>
                 </>
+              ) : isPptsMode ? (
+                `${pptsCount} ${pptsCount === 1 ? "Slide" : "Slides"}`
+              ) : isShortNotesMode ? (
+                "Short Notes"
               ) : (
                 `${chapter.topicsCount} ${chapter.topicsCount === 1 ? "Topic" : "Topics"}`
               )}
@@ -325,6 +342,8 @@ export function ChaptersGridClient({
 }: ChaptersGridClientProps) {
   const progress = useSubjectProgress(subjectId);
   const isVideosMode = mode === "videos";
+  const isPptsMode = mode === "ppts";
+  const isShortNotesMode = mode === "short-notes";
 
   return (
     <div className="relative w-full pb-4">
@@ -336,7 +355,11 @@ export function ChaptersGridClient({
         <h1 className="mt-0.5 text-xl sm:text-[22px] font-extrabold tracking-[-0.025em] text-[#171B2A] dark:text-slate-100">
           {isVideosMode
             ? `${subjectName} Video Lectures`
-            : `${subjectName} Chapters`}
+            : isPptsMode
+              ? `${subjectName} Teacher PPTs`
+              : isShortNotesMode
+                ? `${subjectName} Short Notes`
+                : `${subjectName} Chapters`}
         </h1>
       </div>
 
@@ -345,10 +368,10 @@ export function ChaptersGridClient({
         {chapters.map((chapter, index) => {
           const isCompleted = isVideosMode
             ? progress.completedVideoUnits.includes(chapter.unit_number)
-            : progress.completedNoteUnits.includes(chapter.unit_number);
-          const cardHref = isVideosMode
-            ? `/app/subjects/${subjectId}/videos/${chapter.unit_number}`
-            : `/app/subjects/${subjectId}/notes/${chapter.unit_number}`;
+            : isPptsMode || isShortNotesMode
+              ? false
+              : progress.completedNoteUnits.includes(chapter.unit_number);
+          const cardHref = `/app/subjects/${subjectId}/${mode}/${chapter.unit_number}`;
 
           return (
             <Link

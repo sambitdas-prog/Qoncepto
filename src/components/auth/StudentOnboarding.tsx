@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -76,9 +75,6 @@ const STEP_DEFINITIONS = [
 ];
 
 export default function StudentOnboarding({ initialUniversities = [] }: Props) {
-  const router = useRouter();
-  const [, startTransition] = useTransition();
-
   const [step, setStep] = useState(1);
 
   const [universities, setUniversities] = useState<University[]>(initialUniversities);
@@ -255,10 +251,7 @@ export default function StudentOnboarding({ initialUniversities = [] }: Props) {
 
       await completeOnboarding(semesterId, collegeCourseDepartmentId);
 
-      startTransition(() => {
-        router.push("/app/dashboard");
-        router.refresh();
-      });
+      window.location.assign(`${window.location.origin}/app/dashboard`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to complete onboarding.");
       setSubmitting(false);

@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { getStudentBatchUpdates } from "@/lib/academic/batch-updates";
-import {
-  getCurriculumSubjectsWithNotes,
-  getStudentAcademicContext,
-} from "@/lib/academic/student-context";
+import { getPurchasedCurriculumSubjects } from "@/lib/academic/entitlements";
+import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
 
 export async function GET() {
@@ -20,17 +18,13 @@ export async function GET() {
     return NextResponse.json({ hasPurchasedBatch: false, updates: [] });
   }
 
-  const { subjects } = await getCurriculumSubjectsWithNotes(
-    context.university.id,
-    context.course.id,
-    context.semester.semester_number,
-    context.department.id
-  );
+  const { subjects } = await getPurchasedCurriculumSubjects(user.id, context);
 
   const result = await getStudentBatchUpdates(
     user.id,
     context.semester.semester_number,
-    subjects
+    subjects,
+    context
   );
 
   return NextResponse.json(result, {

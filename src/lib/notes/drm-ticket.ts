@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 
-export type DrmMediaIntent = "view" | "unit_view" | "video";
+export type DrmMediaIntent =
+  | "view"
+  | "unit_view"
+  | "short_notes_view"
+  | "ppt_view"
+  | "pyq_view"
+  | "video";
 
 export interface DrmTicketPayload {
   userId: string;

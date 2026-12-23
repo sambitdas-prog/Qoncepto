@@ -9,15 +9,25 @@ import { createBrowserSupabaseClient } from "@/lib/supabase/client";
  * Checks session validity on tab focus / visibilitychange (no 15s polling storm)
  * without touching the HttpOnly `qoncepto_device_token` cookie from client JS.
  */
+const MIN_CHECK_INTERVAL_MS = 5000;
+
 export function SingleSessionGuard() {
   const checkingRef = useRef(false);
+  const lastCheckAtRef = useRef(0);
 
   useEffect(() => {
     let mounted = true;
 
     const verifySingleDeviceLock = async () => {
-      if (checkingRef.current) return;
+      const now = Date.now();
+      if (
+        checkingRef.current ||
+        now - lastCheckAtRef.current < MIN_CHECK_INTERVAL_MS
+      ) {
+        return;
+      }
       checkingRef.current = true;
+      lastCheckAtRef.current = now;
 
       try {
         const result = await getSessionHealthAction();

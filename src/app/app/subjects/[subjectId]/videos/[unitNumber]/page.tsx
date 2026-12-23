@@ -1,16 +1,12 @@
 import { notFound, redirect } from "next/navigation";
 
-import {
-  createServerSupabaseClient,
-  getAuthenticatedUser,
-} from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import {
+  getAuthorizedSubjectWithUnits,
   getAuthorizedTopicsForUnit,
   getSubjectTeacherName,
 } from "@/lib/dal/content-access";
-import { isValidUuidLike } from "@/lib/security/crypto-edge";
-import type { NoteUnit } from "@/components/notes/UnitSection";
 import { WorkspaceHeader } from "@/components/notes/WorkspaceHeader";
 import { ChapterVideoPlaylistClient } from "@/components/videos/ChapterVideoPlaylistClient";
 import { PageTransition } from "@/components/ui/ViewTransitions";
@@ -35,20 +31,15 @@ export default async function ChapterVideosPlaylistPage({
     redirect("/sign-in");
   }
 
-  const [{ subjectId, unitNumber }, resolvedSearchParams, supabase, context] =
+  const [{ subjectId, unitNumber }, resolvedSearchParams, context] =
     await Promise.all([
       params,
       searchParams,
-      createServerSupabaseClient(),
       getStudentAcademicContext(user.id),
     ]);
 
   if (!context) {
     redirect("/onboarding");
-  }
-
-  if (!isValidUuidLike(subjectId)) {
-    notFound();
   }
 
   if (!/^\d+$/.test(unitNumber)) {
@@ -59,71 +50,13 @@ export default async function ChapterVideosPlaylistPage({
     notFound();
   }
 
-  const { university, college, course, department, semester } = context;
+  const authorized = await getAuthorizedSubjectWithUnits(subjectId, context);
+  if (!authorized) {
+    notFound();
+  }
 
-  // Parallelize subject lookup, semester-scoped curriculum access check, and active units
-  const [subjectRes, accessRes, unitsRes] = await Promise.all([
-    supabase
-      .from("subjects")
-      .select("id, code, name, category")
-      .eq("id", subjectId)
-      .eq("is_active", true)
-      .maybeSingle(),
-    supabase
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("subject_note_units")
-      .select("*")
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("unit_number", { ascending: true })
-      .returns<Record<string, unknown>[]>(),
-  ]);
-
-  if (subjectRes.error) throw new Error(subjectRes.error.message);
-  if (!subjectRes.data) notFound();
-  const subject = subjectRes.data;
-
-  if (accessRes.error) throw new Error(accessRes.error.message);
-  if (!accessRes.data) notFound();
-
-  if (unitsRes.error) throw new Error(unitsRes.error.message);
-  // Sanitize unit DTO (never expose raw `pdf_storage_path`, forward public Studio hero thumbnail URL)
-  const allUnits: NoteUnit[] = (unitsRes.data ?? []).map((row) => {
-    const heroThumbCandidate =
-      row.playlist_thumbnail_url ??
-      row.hero_thumbnail_url ??
-      row.video_thumbnail_url ??
-      row.thumbnail_url ??
-      row.cover_image_url;
-    const thumbnailUrl =
-      typeof heroThumbCandidate === "string" &&
-      heroThumbCandidate.trim().length > 0
-        ? heroThumbCandidate.trim()
-        : null;
-
-    return {
-      id: String(row.id),
-      unit_number: Number(row.unit_number ?? 1),
-      title: String(row.title ?? ""),
-      syllabus_text:
-        typeof row.syllabus_text === "string" ? row.syllabus_text : null,
-      important_topics: Array.isArray(row.important_topics)
-        ? (row.important_topics as string[])
-        : null,
-      thumbnail_url: thumbnailUrl,
-    };
-  });
+  const { university, college, department } = context;
+  const { subject, units: allUnits, semesterNumber } = authorized;
 
   const unitIndex = allUnits.findIndex(
     (u) => u.unit_number === parsedUnitNumber
@@ -142,11 +75,14 @@ export default async function ChapterVideosPlaylistPage({
     getSubjectTeacherName(subject.id),
   ]);
 
+  // Only list video lectures that are actually uploaded, ready, and linked to this subject
+  const uploadedTopics = topics.filter((t) => Boolean(t.has_video));
+
   // Backward-compatible redirect: if a legacy `?topic=<uuid>` query link hits the playlist route,
   // route directly to the dedicated Watch Page for that topic.
   if (
     resolvedSearchParams.topic &&
-    topics.some((t) => t.id === resolvedSearchParams.topic)
+    uploadedTopics.some((t) => t.id === resolvedSearchParams.topic)
   ) {
     redirect(
       `/app/subjects/${subject.id}/videos/${activeUnit.unit_number}/${resolvedSearchParams.topic}`
@@ -175,10 +111,10 @@ export default async function ChapterVideosPlaylistPage({
           subjectId={subject.id}
           subjectCode={subject.code}
           subjectName={subject.name}
-          semesterNumber={semester.semester_number}
+          semesterNumber={semesterNumber}
           unit={activeUnit}
           unitIndex={unitIndex}
-          topics={topics}
+          topics={uploadedTopics}
           defaultTeacherName={defaultTeacherName}
         />
       </main>

@@ -6,12 +6,10 @@ import { FloatingNavMenu } from "@/components/notes/FloatingNavMenu";
 import { StudentProfileProvider } from "@/components/profile/StudentProfileContext";
 import { AppThemeProvider } from "@/components/theme/AppThemeProvider";
 import { getStudentBatchUpdates } from "@/lib/academic/batch-updates";
+import { getPurchasedCurriculumSubjects } from "@/lib/academic/entitlements";
 import { getStudentSemesterProgressSnapshot } from "@/lib/academic/progress-server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
-import {
-  getCurriculumSubjectsWithNotes,
-  getStudentAcademicContext,
-} from "@/lib/academic/student-context";
+import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import { NO_INDEX_ROBOTS } from "@/lib/seo/config";
 import { formatDeviceLabel } from "@/lib/utils/device";
 
@@ -38,17 +36,13 @@ export default async function StudentLayout({
     redirect("/onboarding");
   }
 
-  const { subjects } = await getCurriculumSubjectsWithNotes(
-    context.university.id,
-    context.course.id,
-    context.semester.semester_number,
-    context.department.id
-  );
+  const { subjects } = await getPurchasedCurriculumSubjects(user.id, context);
 
   const batchUpdates = await getStudentBatchUpdates(
     user.id,
     context.semester.semester_number,
-    subjects
+    subjects,
+    context
   );
 
   const initialProgress = await getStudentSemesterProgressSnapshot(

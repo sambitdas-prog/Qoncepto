@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import packageJson from "./package.json";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -20,11 +21,11 @@ const securityHeaders = [
     value: "camera=(), microphone=(), geolocation=(), payment=(self)",
   },
   {
-    // Safe enforcing framing/base/form baseline; full directive telemetry runs via
-    // Content-Security-Policy-Report-Only in src/middleware.ts.
+    // Baseline framing/base/form policy for routes bypassed by middleware;
+    // full enforcing Content-Security-Policy is attached in src/middleware.ts.
     key: "Content-Security-Policy",
     value:
-      "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'self' blob:",
+      "frame-ancestors 'self'; base-uri 'self'; form-action 'self' https://*.cashfree.com; object-src 'self' blob:",
   },
   ...(isProd
     ? [
@@ -37,6 +38,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_VERSION: packageJson.version,
+  },
   experimental: {
     staleTimes: {
       dynamic: 30,

@@ -9,6 +9,7 @@ import {
 import {
   checkVerifiedStudentIdentity,
   isSupabaseSessionCookieName,
+  isTransientSupabaseAuthError,
   verifyUserDeviceSession,
 } from "@/lib/security/device-session";
 import {
@@ -31,6 +32,18 @@ import {
 } from "@/lib/security/session-lock";
 import mediaGatekeeperWorker from "../../workers/media-gatekeeper/src/index";
 import { GET as unitPdfRouteGet } from "@/app/api/notes/unit-pdf/[unitId]/route";
+import { POST as cashfreeWebhookPost } from "@/app/api/webhooks/cashfree/route";
+import { sanitizeCourseThumbnailUrl } from "@/lib/academic/course-catalog";
+import {
+  computeCashfreeWebhookSignature,
+  fulfillVerifiedPaymentOrder,
+  getCashfreeWebhookSecret,
+  verifyCashfreeWebhookSignature,
+} from "@/lib/payments/cashfree";
+import {
+  consumeSlidingWindowRateLimit,
+  resetSlidingWindowRateLimits,
+} from "@/lib/security/action-rate-limit";
 import { NextRequest } from "next/server";
 
 const TEST_SECRET = "a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef";
@@ -862,5 +875,240 @@ describe("Unit PDF Route Zero-Download Enforcement (/api/notes/unit-pdf/[unitId]
       params: Promise.resolve({ unitId: TEST_TOPIC_ID }),
     });
     expect(unitDirectNavRes.status).toBe(403);
+  });
+});
+
+describe("Transient Supabase Auth Error Classification", () => {
+  it("treats network blips, 5xx/526, 429, and refresh-token races as transient without evicting sessions", () => {
+    expect(
+      isTransientSupabaseAuthError({
+        name: "AuthRetryableFetchError",
+        status: 0,
+        message: "Failed to fetch",
+      })
+    ).toBe(true);
+    expect(isTransientSupabaseAuthError({ status: 526, message: "Invalid SSL" })).toBe(true);
+    expect(isTransientSupabaseAuthError({ status: 503, message: "Service unavailable" })).toBe(true);
+    expect(
+      isTransientSupabaseAuthError({
+        status: 429,
+        code: "over_request_rate_limit",
+        message: "Rate limit exceeded",
+      })
+    ).toBe(true);
+    expect(
+      isTransientSupabaseAuthError({
+        status: 400,
+        code: "refresh_token_already_used",
+        message: "Invalid Refresh Token: Already Used",
+      })
+    ).toBe(true);
+  });
+
+  it("never misclassifies genuine credential or revoked-session rejections as transient", () => {
+    expect(
+      isTransientSupabaseAuthError({
+        status: 400,
+        code: "invalid_credentials",
+        message: "Invalid login credentials",
+      })
+    ).toBe(false);
+    expect(
+      isTransientSupabaseAuthError({
+        status: 401,
+        code: "bad_jwt",
+        message: "invalid JWT: token is expired",
+      })
+    ).toBe(false);
+    expect(
+      isTransientSupabaseAuthError({
+        status: 403,
+        code: "session_not_found",
+        message: "Session from session_id claim in JWT does not exist",
+      })
+    ).toBe(false);
+  });
+});
+
+describe("Cashfree Webhook Verification, Thumbnail Sanitization & Rate Limiting", () => {
+  it("verifies valid Cashfree HMAC-SHA256 Base64 webhook signatures and rejects tampered or replayed payloads", async () => {
+    const rawBody = JSON.stringify({
+      type: "PAYMENT_SUCCESS_WEBHOOK",
+      data: { order: { order_id: "qnc_test_123", order_amount: 599 } },
+    });
+    const nowMs = 1_766_500_000_000;
+    const timestamp = String(nowMs);
+    const sig = await computeCashfreeWebhookSignature({
+      rawBody,
+      timestamp,
+      secretKey: TEST_SECRET,
+    });
+
+    // Valid signature within replay window
+    expect(
+      (
+        await verifyCashfreeWebhookSignature({
+          rawBody,
+          timestamp,
+          signature: sig,
+          secretKey: TEST_SECRET,
+          nowMs: nowMs + 5_000,
+        })
+      ).valid
+    ).toBe(true);
+
+    // Tampered body rejected
+    expect(
+      (
+        await verifyCashfreeWebhookSignature({
+          rawBody: rawBody.replace("599", "1"),
+          timestamp,
+          signature: sig,
+          secretKey: TEST_SECRET,
+          nowMs: nowMs + 5_000,
+        })
+      ).valid
+    ).toBe(false);
+
+    // Stale timestamp (> 5 minutes) rejected
+    expect(
+      (
+        await verifyCashfreeWebhookSignature({
+          rawBody,
+          timestamp,
+          signature: sig,
+          secretKey: TEST_SECRET,
+          nowMs: nowMs + 400_000,
+        })
+      ).valid
+    ).toBe(false);
+  });
+
+  it("enforces HTTPS-only course thumbnail URLs and optional origin pinning", () => {
+    expect(
+      sanitizeCourseThumbnailUrl("https://cdn.qoncepto.com/courses/sem1.webp", null)
+    ).toBe("https://cdn.qoncepto.com/courses/sem1.webp");
+    expect(sanitizeCourseThumbnailUrl("http://cdn.qoncepto.com/sem1.webp", null)).toBeNull();
+    expect(sanitizeCourseThumbnailUrl("javascript:alert(1)", null)).toBeNull();
+    expect(sanitizeCourseThumbnailUrl("data:image/svg+xml,<svg/>", null)).toBeNull();
+    expect(
+      sanitizeCourseThumbnailUrl(
+        "https://evil.example/sem1.webp",
+        "https://cdn.qoncepto.com"
+      )
+    ).toBeNull();
+  });
+
+  it("throttles requests above sliding-window limit and recovers after window expiry", () => {
+    resetSlidingWindowRateLimits();
+    const t0 = 1_766_500_000_000;
+
+    expect(
+      consumeSlidingWindowRateLimit({
+        namespace: "checkout_init",
+        identifier: TEST_USER_ID,
+        limit: 2,
+        windowSeconds: 60,
+        nowMs: t0,
+      }).allowed
+    ).toBe(true);
+    expect(
+      consumeSlidingWindowRateLimit({
+        namespace: "checkout_init",
+        identifier: TEST_USER_ID,
+        limit: 2,
+        windowSeconds: 60,
+        nowMs: t0 + 1_000,
+      }).allowed
+    ).toBe(true);
+    expect(
+      consumeSlidingWindowRateLimit({
+        namespace: "checkout_init",
+        identifier: TEST_USER_ID,
+        limit: 2,
+        windowSeconds: 60,
+        nowMs: t0 + 2_000,
+      }).allowed
+    ).toBe(false);
+    expect(
+      consumeSlidingWindowRateLimit({
+        namespace: "checkout_init",
+        identifier: TEST_USER_ID,
+        limit: 2,
+        windowSeconds: 60,
+        nowMs: t0 + 61_000,
+      }).allowed
+    ).toBe(true);
+  });
+
+  it("prefers dedicated CASHFREE_WEBHOOK_SECRET and rejects blank payment IDs before DB calls", async () => {
+    const config = {
+      appId: "app_test",
+      secretKey: "api_secret_fallback",
+      env: "sandbox" as const,
+      apiBaseUrl: "https://sandbox.cashfree.com/pg",
+      apiVersion: "2023-08-01",
+    };
+
+    vi.stubEnv("CASHFREE_WEBHOOK_SECRET", "");
+    expect(getCashfreeWebhookSecret(config)).toBe("api_secret_fallback");
+
+    vi.stubEnv("CASHFREE_WEBHOOK_SECRET", "dedicated_wh_secret");
+    expect(getCashfreeWebhookSecret(config)).toBe("dedicated_wh_secret");
+    vi.unstubAllEnvs();
+
+    const missingIdRes = await fulfillVerifiedPaymentOrder({
+      merchantOrderId: "qnc_test_order_1",
+      providerPaymentId: "   ",
+      verifiedAmountPaise: 59900,
+      verifiedCurrency: "INR",
+      expectedProviderEnv: "sandbox",
+    });
+    expect(missingIdRes).toEqual({ ok: false, reason: "missing_payment_id" });
+  });
+
+  it("rejects oversized (>64 KB) Cashfree webhooks with 413 and missing cf_payment_id with 400", async () => {
+    vi.stubEnv("CASHFREE_APP_ID", "app_test");
+    vi.stubEnv("CASHFREE_SECRET_KEY", TEST_SECRET);
+    vi.stubEnv("CASHFREE_ENV", "sandbox");
+    vi.stubEnv("CASHFREE_WEBHOOK_SECRET", "");
+
+    try {
+      const oversizedBody = "x".repeat(70 * 1024);
+      const bigReq = new NextRequest("https://qoncepto.com/api/webhooks/cashfree", {
+        method: "POST",
+        body: oversizedBody,
+        headers: { "content-type": "application/json" },
+      });
+      const bigRes = await cashfreeWebhookPost(bigReq);
+      expect(bigRes.status).toBe(413);
+
+      const missingPayIdBody = JSON.stringify({
+        type: "PAYMENT_SUCCESS_WEBHOOK",
+        data: {
+          order: { order_id: "qnc_missing_pid_1", order_amount: 599, order_currency: "INR" },
+          payment: { payment_status: "SUCCESS", payment_amount: 599, payment_currency: "INR" },
+        },
+      });
+      const ts = String(Date.now());
+      const sig = await computeCashfreeWebhookSignature({
+        rawBody: missingPayIdBody,
+        timestamp: ts,
+        secretKey: TEST_SECRET,
+      });
+      const req = new NextRequest("https://qoncepto.com/api/webhooks/cashfree", {
+        method: "POST",
+        body: missingPayIdBody,
+        headers: {
+          "content-type": "application/json",
+          "x-webhook-timestamp": ts,
+          "x-webhook-signature": sig,
+        },
+      });
+      const res = await cashfreeWebhookPost(req);
+      expect(res.status).toBe(400);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

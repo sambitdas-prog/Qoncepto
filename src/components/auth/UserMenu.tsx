@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { LogOut, Settings, UserCircle2 } from "lucide-react";
 import { useOptionalStudentProfile } from "@/components/profile/StudentProfileContext";
@@ -28,12 +29,17 @@ export function UserMenu({
   avatarUrl,
 }: UserMenuProps) {
   const profile = useOptionalStudentProfile();
+  const pathname = usePathname();
 
   const [open, setOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 60, right: 16 });
   const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    queueMicrotask(() => setOpen(false));
+  }, [pathname]);
 
   const resolvedName = profile?.studentName || studentName;
   const resolvedAvatarUrl =

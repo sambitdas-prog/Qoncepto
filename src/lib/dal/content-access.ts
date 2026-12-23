@@ -1,4 +1,5 @@
-import type { Topic, VideoChapter } from "@/components/notes/UnitSection";
+import type { NoteUnit, Topic, VideoChapter } from "@/components/notes/UnitSection";
+import { checkStudentSubjectEntitlement } from "@/lib/academic/entitlements";
 import {
   getStudentAcademicContext,
   type StudentAcademicContext,
@@ -24,6 +25,8 @@ export interface AuthorizedTopicRecord {
   sort_order: number;
   video_storage_bucket: string | null;
   video_storage_path: string | null;
+  ppt_storage_bucket: string | null;
+  ppt_storage_path: string | null;
   updated_at: string | null;
 }
 
@@ -55,8 +58,8 @@ export type TopicAccessResult =
     };
 
 /**
- * Returns the privileged server client for reading protected `subject_note_topics`
- * (which are default-denied to `anon` and `authenticated` via Postgres RLS).
+ * Returns the privileged server client for reading protected `subject_note_units`
+ * and `subject_video_paths` (default-denied to `anon` and `authenticated` via Postgres RLS).
  * In local development only (before migration / when service role key is unset),
  * falls back to the user's SSR client.
  */
@@ -142,7 +145,7 @@ export async function authorizeStudentTopicAccess(params: {
 }): Promise<TopicAccessResult> {
   const { topicId, intent, expectedSubjectId, expectedUnitId } = params;
 
-  if (intent !== "video") {
+  if (intent !== "video" && intent !== "ppt_view") {
     return {
       ok: false,
       status: 403,
@@ -190,12 +193,57 @@ export async function authorizeStudentTopicAccess(params: {
     };
   }
 
-  const { data: topicRow, error: topicErr } = await db
-    .from("subject_note_topics")
+  // Primary lookup: multi-part lecture/PPT in `public.topic_video_parts`
+  let topicRow: Record<string, unknown> | null = null;
+  let topicErr: { message: string } | null = null;
+
+  const partLookup = await db
+    .from("topic_video_parts")
     .select("*")
     .eq("id", topicId)
     .eq("is_active", true)
     .maybeSingle<Record<string, unknown>>();
+
+  if (!partLookup.error && partLookup.data) {
+    const partData = partLookup.data;
+    const parentTopicId = String(partData.topic_id ?? "");
+    const { data: parentTopic } = parentTopicId
+      ? await db
+          .from("subject_video_paths")
+          .select("topic_number, title, summary, is_important")
+          .eq("id", parentTopicId)
+          .eq("is_active", true)
+          .maybeSingle<Record<string, unknown>>()
+      : { data: null };
+
+    const partNum = Number(partData.part_number ?? 1);
+    topicRow = {
+      ...partData,
+      topic_number: parentTopic
+        ? `${String(parentTopic.topic_number ?? "")} · Part ${partNum}`
+        : `Part ${partNum}`,
+      title:
+        typeof partData.title === "string" && partData.title.trim().length > 0
+          ? partData.title
+          : String(parentTopic?.title ?? `Part ${partNum}`),
+      summary:
+        typeof partData.description === "string"
+          ? partData.description
+          : typeof parentTopic?.summary === "string"
+            ? parentTopic.summary
+            : null,
+      is_important: Boolean(parentTopic?.is_important),
+    };
+  } else {
+    const legacyLookup = await db
+      .from("subject_video_paths")
+      .select("*")
+      .eq("id", topicId)
+      .eq("is_active", true)
+      .maybeSingle<Record<string, unknown>>();
+    topicRow = legacyLookup.data ?? null;
+    topicErr = legacyLookup.error;
+  }
 
   if (topicErr || !topicRow || !isPublishedTopicRow(topicRow)) {
     return {
@@ -253,7 +301,7 @@ export async function authorizeStudentTopicAccess(params: {
     };
   }
 
-  if (!isReadyVideoStatus(topicRow.video_status)) {
+  if (intent === "video" && !isReadyVideoStatus(topicRow.video_status)) {
     return {
       ok: false,
       status: 404,
@@ -261,35 +309,41 @@ export async function authorizeStudentTopicAccess(params: {
     };
   }
 
-  const { university, course, semester, department } = academicContext;
+  const rawPptPath =
+    typeof topicRow.ppt_storage_path === "string"
+      ? topicRow.ppt_storage_path.trim()
+      : null;
 
-  // Prove the student's enrolled curriculum actually includes this subject
-  const [subjectRes, curriculumRes] = await Promise.all([
+  if (
+    intent === "ppt_view" &&
+    (!isReadyVideoStatus(topicRow.ppt_status) || !rawPptPath)
+  ) {
+    return {
+      ok: false,
+      status: 404,
+      error: "Teacher PPT is not published yet.",
+    };
+  }
+
+  const { university } = academicContext;
+
+  // Prove the subject is active AND covered by the student's active purchased course entitlement
+  const [subjectRes, entitlementCheck] = await Promise.all([
     db
       .from("subjects")
       .select("id, code, name")
       .eq("id", resolvedSubjectId)
       .eq("is_active", true)
       .maybeSingle(),
-    db
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", resolvedSubjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
+    checkStudentSubjectEntitlement(user.id, resolvedSubjectId, academicContext),
   ]);
 
-  if (!subjectRes.data || !curriculumRes.data) {
+  if (!subjectRes.data || !entitlementCheck.allowed) {
     return {
       ok: false,
       status: 403,
       error:
-        "Access denied: This study resource does not belong to your enrolled semester curriculum.",
+        "Access denied: Purchase a course covering this subject in Explore Courses to unlock video lectures and teacher PPTs.",
     };
   }
 
@@ -301,7 +355,7 @@ export async function authorizeStudentTopicAccess(params: {
       : null;
 
   let validatedVideoPath: string | null = null;
-  if (rawVideoPath) {
+  if (intent === "video" && rawVideoPath) {
     const pathCheck = validateTopicVideoStoragePath({
       storagePath: rawVideoPath,
       subjectCode: subjectRes.data.code,
@@ -345,6 +399,12 @@ export async function authorizeStudentTopicAccess(params: {
           ? topicRow.video_storage_bucket
           : null,
       video_storage_path: validatedVideoPath,
+      ppt_storage_bucket:
+        typeof topicRow.ppt_storage_bucket === "string" &&
+        topicRow.ppt_storage_bucket.trim().length > 0
+          ? topicRow.ppt_storage_bucket.trim()
+          : "teacher-ppt-bucket",
+      ppt_storage_path: rawPptPath,
       updated_at:
         typeof topicRow.updated_at === "string" ? topicRow.updated_at : null,
     },
@@ -379,7 +439,7 @@ export async function getAuthorizedTopicsForUnit(
   }
 
   const { data: rows, error } = await db
-    .from("subject_note_topics")
+    .from("subject_video_paths")
     .select("*")
     .eq("note_unit_id", unitId)
     .eq("is_active", true)
@@ -394,14 +454,50 @@ export async function getAuthorizedTopicsForUnit(
   const publishedRows = (rows ?? []).filter(isPublishedTopicRow);
   const topicIds = publishedRows.map((r) => String(r.id));
 
+  // When called by Videos/PPTs routes (`options?.subjectCode` provided), expand any topic
+  // that has rows in `public.topic_video_parts` into ordered per-part entries.
+  const partsByTopicId = new Map<string, Record<string, unknown>[]>();
+  if (options?.subjectCode && topicIds.length > 0) {
+    try {
+      const { data: partRows, error: partsErr } = await db
+        .from("topic_video_parts")
+        .select("*")
+        .eq("note_unit_id", unitId)
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("part_number", { ascending: true })
+        .returns<Record<string, unknown>[]>();
+
+      if (!partsErr && partRows) {
+        for (const p of partRows) {
+          if (!isPublishedTopicRow(p)) continue;
+          const parentId = String(p.topic_id ?? "");
+          if (!parentId) continue;
+          const list = partsByTopicId.get(parentId) ?? [];
+          list.push(p);
+          partsByTopicId.set(parentId, list);
+        }
+      }
+    } catch {
+      // Backward-compatible before `topic_video_parts` migration is applied
+    }
+  }
+
+  const allDurationLookupIds = [
+    ...topicIds,
+    ...Array.from(partsByTopicId.values())
+      .flat()
+      .map((p) => String(p.id)),
+  ];
+
   // Best-effort lookup of server-recorded video durations from `topic_video_durations`
   const durationByTopicId = new Map<string, number>();
-  if (topicIds.length > 0) {
+  if (allDurationLookupIds.length > 0) {
     try {
       const { data: durRows } = await db
         .from("topic_video_durations")
         .select("topic_id, duration_seconds")
-        .in("topic_id", topicIds);
+        .in("topic_id", allDurationLookupIds);
       for (const d of durRows ?? []) {
         const tid = String(d.topic_id ?? "");
         const secs = Number(d.duration_seconds ?? 0);
@@ -414,8 +510,11 @@ export async function getAuthorizedTopicsForUnit(
     }
   }
 
-  return publishedRows.map((row) => {
+  const results: Topic[] = [];
+  for (const row of publishedRows) {
     const id = String(row.id);
+    const topicNumber = String(row.topic_number ?? "");
+    const topicTitle = String(row.title ?? "");
     const teacherName =
       typeof row.teacher_name === "string" && row.teacher_name.trim().length > 0
         ? row.teacher_name.trim()
@@ -424,11 +523,75 @@ export async function getAuthorizedTopicsForUnit(
           ? row.instructor_name.trim()
           : null;
 
-    return {
+    const parts = partsByTopicId.get(id);
+    if (parts && parts.length > 0) {
+      for (const part of parts) {
+        const partId = String(part.id);
+        const partNumber = Number(part.part_number ?? 1);
+        const partTitle =
+          typeof part.title === "string" && part.title.trim().length > 0
+            ? part.title.trim()
+            : parts.length > 1
+              ? `${topicTitle} — Part ${partNumber}`
+              : topicTitle;
+        const partDuration =
+          typeof part.duration_seconds === "number" &&
+          part.duration_seconds > 0
+            ? Math.floor(part.duration_seconds)
+            : durationByTopicId.get(partId) ?? null;
+
+        results.push({
+          id: partId,
+          note_unit_id: String(row.note_unit_id),
+          topic_number:
+            parts.length > 1
+              ? `${topicNumber} · Part ${partNumber}`
+              : topicNumber,
+          title: partTitle,
+          summary:
+            typeof part.description === "string" &&
+            part.description.trim().length > 0
+              ? part.description.trim()
+              : typeof row.summary === "string"
+                ? row.summary
+                : null,
+          is_important: Boolean(row.is_important),
+          sort_order: Number(part.sort_order ?? partNumber),
+          start_page:
+            typeof row.start_page === "number" && row.start_page >= 1
+              ? Math.floor(row.start_page)
+              : null,
+          has_video: isPlayableTopicVideoRow(part, options),
+          has_ppt:
+            typeof part.ppt_storage_path === "string" &&
+            part.ppt_storage_path.trim().length > 0 &&
+            (part.ppt_status === undefined ||
+              part.ppt_status === null ||
+              part.ppt_status === "ready"),
+          video_title: partTitle,
+          video_description:
+            typeof part.description === "string" &&
+            part.description.trim().length > 0
+              ? part.description.trim()
+              : null,
+          video_thumbnail_url:
+            typeof part.thumbnail_url === "string" &&
+            part.thumbnail_url.trim().length > 0
+              ? part.thumbnail_url.trim()
+              : null,
+          video_chapters: parseVideoChapters(part.video_chapters),
+          video_duration_seconds: partDuration,
+          teacher_name: teacherName,
+        });
+      }
+      continue;
+    }
+
+    results.push({
       id,
       note_unit_id: String(row.note_unit_id),
-      topic_number: String(row.topic_number ?? ""),
-      title: String(row.title ?? ""),
+      topic_number: topicNumber,
+      title: topicTitle,
       summary: typeof row.summary === "string" ? row.summary : null,
       is_important: Boolean(row.is_important),
       sort_order: Number(row.sort_order ?? 0),
@@ -437,6 +600,12 @@ export async function getAuthorizedTopicsForUnit(
           ? Math.floor(row.start_page)
           : null,
       has_video: isPlayableTopicVideoRow(row, options),
+      has_ppt:
+        typeof row.ppt_storage_path === "string" &&
+        row.ppt_storage_path.trim().length > 0 &&
+        (row.ppt_status === undefined ||
+          row.ppt_status === null ||
+          row.ppt_status === "ready"),
       video_title:
         typeof row.video_title === "string" && row.video_title.trim().length > 0
           ? row.video_title.trim()
@@ -457,8 +626,133 @@ export async function getAuthorizedTopicsForUnit(
       video_chapters: parseVideoChapters(row.video_chapters),
       video_duration_seconds: durationByTopicId.get(id) ?? null,
       teacher_name: teacherName,
+    });
+  }
+
+  return results;
+}
+
+export interface AuthorizedSubjectMeta {
+  id: string;
+  code: string;
+  name: string;
+  slug: string;
+  category: string | null;
+  subject_type: string;
+  description: string | null;
+}
+
+export type SubjectAccessMode = "free_library" | "paid_entitlement";
+
+export interface AuthorizedSubjectWithUnits {
+  subject: AuthorizedSubjectMeta;
+  units: NoteUnit[];
+  semesterNumber: number;
+}
+
+/**
+ * Zero-Trust server DAL loader for a subject and its active chapter units.
+ * - `free_library`: allows any active subject across all semesters/departments of the
+ *   student's university & degree (used ONLY for Free Semester Notes).
+ * - `paid_entitlement` (default): enforces an active purchased entitlement in
+ *   `public.user_entitlements` covering this subject.
+ */
+export async function getAuthorizedSubjectWithUnits(
+  subjectId: string,
+  context: StudentAcademicContext,
+  options?: { accessMode?: SubjectAccessMode }
+): Promise<AuthorizedSubjectWithUnits | null> {
+  if (!isValidUuidLike(subjectId)) return null;
+
+  const db = await getContentReadClient();
+  if (!db) {
+    throw new Error("Content database service is unavailable.");
+  }
+
+  const accessMode: SubjectAccessMode = options?.accessMode ?? "paid_entitlement";
+  const { university, course, semester } = context;
+
+  const [subjectRes, accessResult, unitsRes] = await Promise.all([
+    db
+      .from("subjects")
+      .select("id, code, name, slug, category, subject_type, description")
+      .eq("id", subjectId)
+      .eq("is_active", true)
+      .maybeSingle<AuthorizedSubjectMeta>(),
+    accessMode === "free_library"
+      ? db
+          .from("curriculum_subjects")
+          .select("semester_number")
+          .eq("university_id", university.id)
+          .eq("course_id", course.id)
+          .eq("subject_id", subjectId)
+          .eq("is_active", true)
+          .order("semester_number", { ascending: true })
+          .limit(1)
+          .maybeSingle()
+          .then((res) => {
+            if (res.error) throw new Error(res.error.message);
+            return {
+              allowed: Boolean(res.data),
+              semesterNumber:
+                typeof res.data?.semester_number === "number"
+                  ? res.data.semester_number
+                  : semester.semester_number,
+            };
+          })
+      : checkStudentSubjectEntitlement(context.userId, subjectId, context),
+    db
+      .from("subject_note_units")
+      .select("*")
+      .eq("subject_id", subjectId)
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true })
+      .order("unit_number", { ascending: true })
+      .returns<Record<string, unknown>[]>(),
+  ]);
+
+  if (subjectRes.error) throw new Error(subjectRes.error.message);
+  if (unitsRes.error) throw new Error(unitsRes.error.message);
+
+  if (!subjectRes.data || !accessResult.allowed) return null;
+
+  const units: NoteUnit[] = (unitsRes.data ?? []).map((row) => {
+    const heroThumbCandidate =
+      row.playlist_thumbnail_url ??
+      row.hero_thumbnail_url ??
+      row.video_thumbnail_url ??
+      row.thumbnail_url ??
+      row.cover_image_url;
+    const thumbnailUrl =
+      typeof heroThumbCandidate === "string" &&
+      heroThumbCandidate.trim().length > 0
+        ? heroThumbCandidate.trim()
+        : null;
+
+    return {
+      id: String(row.id),
+      unit_number: Number(row.unit_number ?? 1),
+      title: String(row.title ?? ""),
+      syllabus_text:
+        typeof row.syllabus_text === "string" ? row.syllabus_text : null,
+      important_topics: Array.isArray(row.important_topics)
+        ? (row.important_topics as string[])
+        : null,
+      has_pdf:
+        typeof row.pdf_storage_path === "string" &&
+        row.pdf_storage_path.trim().length > 0,
+      has_short_notes:
+        typeof row.short_notes_storage_path === "string" &&
+        row.short_notes_storage_path.trim().length > 0,
+      thumbnail_url: thumbnailUrl,
     };
   });
+
+  return {
+    subject: subjectRes.data,
+    units,
+    semesterNumber: accessResult.semesterNumber ?? semester.semester_number,
+  };
 }
 
 /**
@@ -542,21 +836,47 @@ export async function getVideoCountsByUnitIds(
   }
 
   const validIds = validUnits.map((u) => u.id);
-  const { data: rows, error } = await db
-    .from("subject_note_topics")
-    .select("*")
-    .in("note_unit_id", validIds)
-    .eq("is_active", true)
-    .returns<Record<string, unknown>[]>();
+  const [legacyRes, partsRes] = await Promise.all([
+    db
+      .from("subject_video_paths")
+      .select("*")
+      .in("note_unit_id", validIds)
+      .eq("is_active", true)
+      .returns<Record<string, unknown>[]>(),
+    db
+      .from("topic_video_parts")
+      .select("*")
+      .in("note_unit_id", validIds)
+      .eq("is_active", true)
+      .returns<Record<string, unknown>[]>(),
+  ]);
 
-  if (error) {
-    throw new Error(error.message);
+  if (legacyRes.error) {
+    throw new Error(legacyRes.error.message);
   }
 
   const countsByUnit: Record<string, number> = {};
   let totalVideos = 0;
+  const topicsWithParts = new Set<string>();
 
-  for (const row of rows ?? []) {
+  if (!partsRes.error && partsRes.data) {
+    for (const part of partsRes.data) {
+      if (!isPublishedTopicRow(part)) continue;
+      if (typeof part.topic_id === "string") {
+        topicsWithParts.add(part.topic_id);
+      }
+      const uid = String(part.note_unit_id ?? "");
+      const unitNumber = unitNumberById.get(uid);
+      if (!isPlayableTopicVideoRow(part, { subjectCode, unitNumber })) {
+        continue;
+      }
+      countsByUnit[uid] = (countsByUnit[uid] ?? 0) + 1;
+      totalVideos += 1;
+    }
+  }
+
+  for (const row of legacyRes.data ?? []) {
+    if (topicsWithParts.has(String(row.id ?? ""))) continue;
     if (!isPublishedTopicRow(row)) continue;
     const uid = String(row.note_unit_id ?? "");
     const unitNumber = unitNumberById.get(uid);
@@ -581,7 +901,7 @@ export async function getVideoCountsByUnitIds(
 
 /**
  * Returns published active topic counts grouped by `note_unit_id` via the server DAL
- * (safe even after `subject_note_topics` is default-denied to `authenticated`).
+ * (safe even after `subject_video_paths` is default-denied to `authenticated`).
  */
 export async function getTopicCountsByUnitIds(
   unitIds: string[]
@@ -594,31 +914,15 @@ export async function getTopicCountsByUnitIds(
     throw new Error("Content database service is unavailable.");
   }
 
-  let rows: Record<string, unknown>[] | null = null;
-  const primaryRes = await db
-    .from("subject_note_topics")
+  const { data: rows, error } = await db
+    .from("subject_video_paths")
     .select("note_unit_id, visibility")
     .in("note_unit_id", validIds)
     .eq("is_active", true)
     .returns<Record<string, unknown>[]>();
 
-  if (primaryRes.error) {
-    if (primaryRes.error.message.includes("visibility")) {
-      const fallbackRes = await db
-        .from("subject_note_topics")
-        .select("note_unit_id")
-        .in("note_unit_id", validIds)
-        .eq("is_active", true)
-        .returns<Record<string, unknown>[]>();
-      if (fallbackRes.error) {
-        throw new Error(fallbackRes.error.message);
-      }
-      rows = fallbackRes.data;
-    } else {
-      throw new Error(primaryRes.error.message);
-    }
-  } else {
-    rows = primaryRes.data;
+  if (error) {
+    throw new Error(error.message);
   }
 
   const counts: Record<string, number> = {};
@@ -628,6 +932,304 @@ export async function getTopicCountsByUnitIds(
     counts[uid] = (counts[uid] ?? 0) + 1;
   }
   return counts;
+}
+
+/**
+ * Counts published, active, ready Teacher PPT slides grouped by `note_unit_id`.
+ * Never leaks raw R2 paths.
+ */
+export async function getPptCountsByUnitIds(
+  unitIds: string[]
+): Promise<Record<string, number>> {
+  const validIds = unitIds.filter((id) => isValidUuidLike(id));
+  if (validIds.length === 0) return {};
+
+  const db = await getContentReadClient();
+  if (!db) {
+    throw new Error("Content database service is unavailable.");
+  }
+
+  const [legacyRes, partsRes] = await Promise.all([
+    db
+      .from("subject_video_paths")
+      .select("id, note_unit_id, visibility, ppt_status, ppt_storage_path")
+      .in("note_unit_id", validIds)
+      .eq("is_active", true)
+      .not("ppt_storage_path", "is", null)
+      .returns<Record<string, unknown>[]>(),
+    db
+      .from("topic_video_parts")
+      .select("topic_id, note_unit_id, visibility, ppt_status, ppt_storage_path")
+      .in("note_unit_id", validIds)
+      .eq("is_active", true)
+      .not("ppt_storage_path", "is", null)
+      .returns<Record<string, unknown>[]>(),
+  ]);
+
+  if (legacyRes.error) {
+    throw new Error(legacyRes.error.message);
+  }
+
+  const counts: Record<string, number> = {};
+  const topicsWithPartPpts = new Set<string>();
+
+  if (!partsRes.error && partsRes.data) {
+    for (const part of partsRes.data) {
+      if (!isPublishedTopicRow(part)) continue;
+      if (!isReadyVideoStatus(part.ppt_status)) continue;
+      const rawPath =
+        typeof part.ppt_storage_path === "string"
+          ? part.ppt_storage_path.trim()
+          : "";
+      if (!rawPath) continue;
+      if (typeof part.topic_id === "string") {
+        topicsWithPartPpts.add(part.topic_id);
+      }
+      const uid = String(part.note_unit_id);
+      counts[uid] = (counts[uid] ?? 0) + 1;
+    }
+  }
+
+  for (const row of legacyRes.data ?? []) {
+    if (topicsWithPartPpts.has(String(row.id ?? ""))) continue;
+    if (!isPublishedTopicRow(row)) continue;
+    if (!isReadyVideoStatus(row.ppt_status)) continue;
+    const rawPath =
+      typeof row.ppt_storage_path === "string"
+        ? row.ppt_storage_path.trim()
+        : "";
+    if (!rawPath) continue;
+    const uid = String(row.note_unit_id);
+    counts[uid] = (counts[uid] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export interface AuthorizedPyqItem {
+  id: string;
+  exam_year: number;
+  title: string;
+  page_count: number | null;
+}
+
+/**
+ * Returns uploaded, active year-wise PYQ papers for an enrolled subject
+ * (never leaks raw R2 `storage_path` / `storage_bucket`).
+ */
+export async function getAuthorizedPyqsForSubject(
+  subjectId: string,
+  context: StudentAcademicContext
+): Promise<{ subject: AuthorizedSubjectMeta; pyqs: AuthorizedPyqItem[] } | null> {
+  if (!isValidUuidLike(subjectId)) return null;
+
+  const db = await getContentReadClient();
+  if (!db) {
+    throw new Error("Content database service is unavailable.");
+  }
+
+  const { university, course } = context;
+
+  // PYQs are part of the Free Library across all semesters & departments of the student's degree
+  const [subjectRes, accessRes, pyqsRes] = await Promise.all([
+    db
+      .from("subjects")
+      .select("id, code, name, slug, category, subject_type, description")
+      .eq("id", subjectId)
+      .eq("is_active", true)
+      .maybeSingle<AuthorizedSubjectMeta>(),
+    db
+      .from("curriculum_subjects")
+      .select("id")
+      .eq("university_id", university.id)
+      .eq("course_id", course.id)
+      .eq("subject_id", subjectId)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle(),
+    db
+      .from("subject_pyqs")
+      .select("id, exam_year, title, page_count, storage_path")
+      .eq("subject_id", subjectId)
+      .eq("is_active", true)
+      .not("storage_path", "is", null)
+      .order("exam_year", { ascending: false })
+      .order("sort_order", { ascending: true })
+      .returns<Record<string, unknown>[]>(),
+  ]);
+
+  if (subjectRes.error) throw new Error(subjectRes.error.message);
+  if (accessRes.error) throw new Error(accessRes.error.message);
+  if (pyqsRes.error) throw new Error(pyqsRes.error.message);
+
+  if (!subjectRes.data || !accessRes.data) return null;
+
+  const pyqs: AuthorizedPyqItem[] = [];
+  for (const row of pyqsRes.data ?? []) {
+    const rawPath =
+      typeof row.storage_path === "string" ? row.storage_path.trim() : "";
+    if (!rawPath) continue;
+    pyqs.push({
+      id: String(row.id),
+      exam_year: Number(row.exam_year),
+      title: String(row.title ?? `${row.exam_year} Question Paper`),
+      page_count:
+        typeof row.page_count === "number" && row.page_count >= 1
+          ? Math.floor(row.page_count)
+          : null,
+    });
+  }
+
+  return { subject: subjectRes.data, pyqs };
+}
+
+export interface AuthorizedPyqAccess {
+  ok: true;
+  user: AuthenticatedStudent;
+  academicContext: StudentAcademicContext;
+  pyq: {
+    id: string;
+    subject_id: string;
+    exam_year: number;
+    title: string;
+    storage_bucket: string;
+    storage_path: string;
+    updated_at: string | null;
+  };
+  subject: {
+    id: string;
+    code: string;
+    name: string;
+  };
+}
+
+export type PyqAccessResult =
+  | AuthorizedPyqAccess
+  | {
+      ok: false;
+      status: 400 | 401 | 403 | 404 | 500;
+      error: string;
+    };
+
+/**
+ * Zero-Trust Single Authorization Seam for protected PYQ multi-page PDFs.
+ */
+export async function authorizeStudentPyqAccess(params: {
+  pyqId: string;
+}): Promise<PyqAccessResult> {
+  const { pyqId } = params;
+  if (!isValidUuidLike(pyqId)) {
+    return { ok: false, status: 400, error: "Invalid PYQ identifier." };
+  }
+
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return {
+      ok: false,
+      status: 401,
+      error:
+        "You must be signed in to your Qoncepto student account on your active device to access this study material.",
+    };
+  }
+
+  const academicContext = await getStudentAcademicContext(user.id);
+  if (!academicContext) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Please complete your academic onboarding before accessing PYQs.",
+    };
+  }
+
+  const db = await getContentReadClient();
+  if (!db) {
+    return {
+      ok: false,
+      status: 500,
+      error: "Content authorization service is unavailable.",
+    };
+  }
+
+  const { data: pyqRow, error: pyqErr } = await db
+    .from("subject_pyqs")
+    .select("*")
+    .eq("id", pyqId)
+    .eq("is_active", true)
+    .maybeSingle<Record<string, unknown>>();
+
+  const rawStoragePath =
+    typeof pyqRow?.storage_path === "string" ? pyqRow.storage_path.trim() : "";
+
+  if (pyqErr || !pyqRow || !rawStoragePath) {
+    return {
+      ok: false,
+      status: 404,
+      error: "Requested PYQ paper is not available yet.",
+    };
+  }
+
+  const resolvedSubjectId =
+    typeof pyqRow.subject_id === "string" ? pyqRow.subject_id : null;
+  if (!resolvedSubjectId || !isValidUuidLike(resolvedSubjectId)) {
+    return {
+      ok: false,
+      status: 404,
+      error: "Requested PYQ subject was not found.",
+    };
+  }
+
+  const { university, course } = academicContext;
+  // PYQs are Free Library across all semesters & departments of the student's university & degree
+  const [subjectRes, curriculumRes] = await Promise.all([
+    db
+      .from("subjects")
+      .select("id, code, name")
+      .eq("id", resolvedSubjectId)
+      .eq("is_active", true)
+      .maybeSingle(),
+    db
+      .from("curriculum_subjects")
+      .select("id")
+      .eq("university_id", university.id)
+      .eq("course_id", course.id)
+      .eq("subject_id", resolvedSubjectId)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  if (!subjectRes.data || !curriculumRes.data) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        "Access denied: This PYQ paper does not belong to your university library.",
+    };
+  }
+
+  return {
+    ok: true,
+    user,
+    academicContext,
+    pyq: {
+      id: String(pyqRow.id),
+      subject_id: resolvedSubjectId,
+      exam_year: Number(pyqRow.exam_year),
+      title: String(pyqRow.title ?? `${pyqRow.exam_year} Question Paper`),
+      storage_bucket:
+        typeof pyqRow.storage_bucket === "string" &&
+        pyqRow.storage_bucket.trim().length > 0
+          ? pyqRow.storage_bucket.trim()
+          : "pyq-bucket",
+      storage_path: rawStoragePath,
+      updated_at:
+        typeof pyqRow.updated_at === "string" ? pyqRow.updated_at : null,
+    },
+    subject: {
+      id: subjectRes.data.id,
+      code: subjectRes.data.code,
+      name: subjectRes.data.name,
+    },
+  };
 }
 
 export interface AuthorizedUnitAccess {
@@ -641,6 +1243,8 @@ export interface AuthorizedUnitAccess {
     title: string;
     pdf_storage_bucket: string | null;
     pdf_storage_path: string | null;
+    short_notes_storage_bucket: string | null;
+    short_notes_storage_path: string | null;
     updated_at: string | null;
   };
   subject: {
@@ -661,13 +1265,14 @@ export type UnitAccessResult =
 
 /**
  * Zero-Trust Single Authorization Seam for combined Unit/Chapter PDFs.
- * Enforces valid UUID, verified single-device-locked student, onboarding completion,
- * and proven membership in `curriculum_subjects` for the student's active semester.
+ * - `free_library`: allows Free Semester Notes across all semesters/departments of the student's degree.
+ * - `paid_entitlement` (default): requires an active purchased entitlement (e.g. for Short Notes).
  */
 export async function authorizeStudentUnitAccess(params: {
   unitId: string;
+  accessMode?: SubjectAccessMode;
 }): Promise<UnitAccessResult> {
-  const { unitId } = params;
+  const { unitId, accessMode = "paid_entitlement" } = params;
 
   if (!isValidUuidLike(unitId)) {
     return { ok: false, status: 400, error: "Invalid unit identifier." };
@@ -726,39 +1331,43 @@ export async function authorizeStudentUnitAccess(params: {
     };
   }
 
-  const { university, course, semester, department } = academicContext;
+  const { university, course } = academicContext;
 
-  const [subjectRes, curriculumRes] = await Promise.all([
+  const [subjectRes, accessAllowed] = await Promise.all([
     db
       .from("subjects")
       .select("id, code, name")
       .eq("id", resolvedSubjectId)
       .eq("is_active", true)
       .maybeSingle(),
-    db
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", resolvedSubjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
+    accessMode === "free_library"
+      ? db
+          .from("curriculum_subjects")
+          .select("id")
+          .eq("university_id", university.id)
+          .eq("course_id", course.id)
+          .eq("subject_id", resolvedSubjectId)
+          .eq("is_active", true)
+          .limit(1)
+          .maybeSingle()
+          .then((res) => Boolean(res.data))
+      : checkStudentSubjectEntitlement(
+          user.id,
+          resolvedSubjectId,
+          academicContext
+        ).then((res) => res.allowed),
   ]);
 
-  if (!subjectRes.data || !curriculumRes.data) {
+  if (!subjectRes.data || !accessAllowed) {
     return {
       ok: false,
       status: 403,
       error:
-        "Access denied: This study resource does not belong to your enrolled semester curriculum.",
+        accessMode === "free_library"
+          ? "Access denied: This study resource does not belong to your university library."
+          : "Access denied: Purchase a course covering this subject in Explore Courses to unlock short notes.",
     };
   }
-
-  // FUTURE PAYMENT ENTITLEMENT SEAM (See security_hardening_spec.md §5):
-  // Verify `user_entitlements` for `user.id` and `resolvedSubjectId` right here.
 
   return {
     ok: true,
@@ -776,6 +1385,14 @@ export async function authorizeStudentUnitAccess(params: {
       pdf_storage_path:
         typeof unitRow.pdf_storage_path === "string"
           ? unitRow.pdf_storage_path
+          : null,
+      short_notes_storage_bucket:
+        typeof unitRow.short_notes_storage_bucket === "string"
+          ? unitRow.short_notes_storage_bucket
+          : null,
+      short_notes_storage_path:
+        typeof unitRow.short_notes_storage_path === "string"
+          ? unitRow.short_notes_storage_path
           : null,
       updated_at:
         typeof unitRow.updated_at === "string" ? unitRow.updated_at : null,

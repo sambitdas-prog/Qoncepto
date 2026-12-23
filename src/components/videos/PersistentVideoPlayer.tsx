@@ -56,7 +56,7 @@ import { useVideoPip } from "./VideoPipContext";
 const SKIP_SECONDS = 5;
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const EDGE_MARGIN = 16;
-const TOP_SAFE_MARGIN = 72;
+const TOP_SAFE_MARGIN = EDGE_MARGIN;
 const MIN_PIP_WIDTH = 260;
 const MAX_PIP_WIDTH = 720;
 const GLIDE_MS = 320;
@@ -442,6 +442,10 @@ export function PersistentVideoPlayer() {
   }, []);
 
   const topicId = lecture?.topicId ?? null;
+  const topicIdRef = useRef<string | null>(topicId);
+  useEffect(() => {
+    topicIdRef.current = topicId;
+  }, [topicId]);
   const subjectId = lecture?.subjectId ?? null;
   const unitId = lecture?.unitId ?? null;
   const studentId = lecture?.studentId ?? null;
@@ -633,25 +637,81 @@ export function PersistentVideoPlayer() {
     }
   }, []);
 
+  // Persist exact playback position before Effect 2 flushes the decoder on lecture switch
+  useEffect(() => {
+    if (!topicId) return;
+    const persistCurrent = () => {
+      if (!videoResumeEnabledRef.current) return;
+      const el = videoRef.current;
+      if (!el || !Number.isFinite(el.currentTime) || el.currentTime < 3) return;
+      saveVideoResumeTime(
+        topicId,
+        el.currentTime,
+        Number.isFinite(el.duration) ? el.duration : 0
+      );
+    };
+    const onVisibility = () => {
+      if (document.hidden) persistCurrent();
+    };
+    window.addEventListener("pagehide", persistCurrent);
+    window.addEventListener("beforeunload", persistCurrent);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      persistCurrent();
+      window.removeEventListener("pagehide", persistCurrent);
+      window.removeEventListener("beforeunload", persistCurrent);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [topicId]);
+
   // 2. Attach HLS.js / native HLS strictly once per stream URL (never recreated on PiP glide!)
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl || !videoStreamUrl || isVideoLoading) return;
 
+    const flushVideoDecoder = () => {
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      videoEl.load();
+    };
+
     if (!isVideoHls) {
       videoEl.src = videoStreamUrl;
-      return;
+      return flushVideoDecoder;
     }
 
     if (Hls.isSupported()) {
+      const activeTopicId = topicIdRef.current;
+      const savedResume =
+        activeTopicId && videoResumeEnabledRef.current
+          ? readVideoResumeTime(activeTopicId)
+          : null;
+      const startPosition =
+        savedResume !== null && savedResume > 0 ? savedResume : -1;
+      if (startPosition > 0 && activeTopicId) {
+        resumeRestoredTopicRef.current = activeTopicId;
+      }
+
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        startPosition,
+        capLevelToPlayerSize: true,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+        nudgeOffset: 0.15,
+        nudgeMaxRetry: 5,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 750,
         xhrSetup: (xhr) => {
           xhr.withCredentials = true;
         },
       });
       hlsRef.current = hls;
+
+      let networkRetries = 0;
+      let mediaRetries = 0;
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const byHeight = new Map<
@@ -685,11 +745,28 @@ export function PersistentVideoPlayer() {
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          setVideoError(
-            "Stream interrupted or unavailable. Click Retry to refresh your protected session."
-          );
+        if (!data.fatal) return;
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+          networkRetries += 1;
+          setIsBuffering(true);
+          hls.startLoad();
+          return;
         }
+
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+          mediaRetries += 1;
+          setIsBuffering(true);
+          if (mediaRetries === 2) {
+            hls.swapAudioCodec();
+          }
+          hls.recoverMediaError();
+          return;
+        }
+
+        setVideoError(
+          "Stream interrupted or unavailable. Click Retry to refresh your protected session."
+        );
       });
 
       hls.loadSource(videoStreamUrl);
@@ -698,40 +775,15 @@ export function PersistentVideoPlayer() {
       return () => {
         hlsRef.current = null;
         hls.destroy();
+        flushVideoDecoder();
       };
     }
 
     if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = videoStreamUrl;
+      return flushVideoDecoder;
     }
   }, [videoStreamUrl, isVideoHls, isVideoLoading, attemptAutoPlay]);
-
-  // Persist exact playback position on lecture switch, tab backgrounding, or close
-  useEffect(() => {
-    if (!topicId) return;
-    const persistCurrent = () => {
-      if (!videoResumeEnabledRef.current) return;
-      const el = videoRef.current;
-      if (!el || !Number.isFinite(el.currentTime) || el.currentTime < 3) return;
-      saveVideoResumeTime(
-        topicId,
-        el.currentTime,
-        Number.isFinite(el.duration) ? el.duration : 0
-      );
-    };
-    const onVisibility = () => {
-      if (document.hidden) persistCurrent();
-    };
-    window.addEventListener("pagehide", persistCurrent);
-    window.addEventListener("beforeunload", persistCurrent);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      persistCurrent();
-      window.removeEventListener("pagehide", persistCurrent);
-      window.removeEventListener("beforeunload", persistCurrent);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [topicId]);
 
   // Sync playback rate & volume
   useEffect(() => {
@@ -779,7 +831,12 @@ export function PersistentVideoPlayer() {
   // Watch-hour telemetry heartbeat (one single timer across both inline & PiP)
   useEffect(() => {
     if (!videoStreamUrl || !topicId || !studentId) return;
-    const supabase = createBrowserSupabaseClient();
+    let supabase: ReturnType<typeof createBrowserSupabaseClient>;
+    try {
+      supabase = createBrowserSupabaseClient();
+    } catch {
+      return;
+    }
     const timer = window.setInterval(() => {
       const el = videoRef.current;
       if (!el || el.paused || el.ended || document.hidden) return;
@@ -1264,6 +1321,24 @@ export function PersistentVideoPlayer() {
   // Keyboard shortcuts (only when inline or fullscreen — never hijacks Notes/Dashboard during PiP)
   useEffect(() => {
     if (!videoStreamUrl || (isPip && !isFullscreen)) return;
+    let spaceDown = false;
+    let spaceHoldActive = false;
+    let spaceHoldTimer: number | null = null;
+
+    const endSpaceHold = () => {
+      if (spaceHoldTimer !== null) {
+        window.clearTimeout(spaceHoldTimer);
+        spaceHoldTimer = null;
+      }
+      spaceDown = false;
+      if (spaceHoldActive) {
+        spaceHoldActive = false;
+        const el = videoRef.current;
+        if (el) el.playbackRate = preHoldPlaybackRateRef.current;
+        setIsHoldSpeedActive(false);
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -1275,7 +1350,27 @@ export function PersistentVideoPlayer() {
       ) {
         return;
       }
-      if (e.code === "Space" || e.key.toLowerCase() === "k") {
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (e.repeat || spaceDown) return;
+        spaceDown = true;
+        spaceHoldActive = false;
+        spaceHoldTimer = window.setTimeout(() => {
+          spaceHoldTimer = null;
+          if (!spaceDown) return;
+          const el = videoRef.current;
+          if (!el) return;
+          preHoldPlaybackRateRef.current = playbackRateRef.current;
+          el.playbackRate = 2.0;
+          if (el.paused) {
+            void el.play().catch(() => {});
+          }
+          spaceHoldActive = true;
+          setIsHoldSpeedActive(true);
+        }, 300);
+        return;
+      }
+      if (e.key.toLowerCase() === "k") {
         e.preventDefault();
         togglePlayPause();
       } else if (e.key === "ArrowLeft") {
@@ -1298,8 +1393,26 @@ export function PersistentVideoPlayer() {
         handleVolumeChange((isMuted ? 0 : volume) - 0.1);
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || !spaceDown) return;
+      e.preventDefault();
+      const wasHolding = spaceHoldActive;
+      endSpaceHold();
+      if (!wasHolding) {
+        togglePlayPause();
+      }
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", endSpaceHold);
+    return () => {
+      endSpaceHold();
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", endSpaceHold);
+    };
   }, [
     videoStreamUrl,
     isPip,
@@ -1875,7 +1988,7 @@ export function PersistentVideoPlayer() {
             </div>
           )}
 
-          {!showPipChrome && isMobilePlayer && isHoldSpeedActive && (
+          {!showPipChrome && isHoldSpeedActive && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/[0.14] px-3 py-1 text-[11px] font-semibold text-white shadow-md">
               <span>2x Speed</span>
               <FastForward className="h-3 w-3 text-[#FACC15] fill-[#FACC15]" />

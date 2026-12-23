@@ -1,16 +1,13 @@
 import { notFound, redirect } from "next/navigation";
 
-import {
-  createServerSupabaseClient,
-  getAuthenticatedUser,
-} from "@/lib/supabase/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { getStudentAcademicContext } from "@/lib/academic/student-context";
 import {
+  getAuthorizedSubjectWithUnits,
   getAuthorizedTopicsForUnit,
   getSubjectTeacherName,
 } from "@/lib/dal/content-access";
 import { isValidUuidLike } from "@/lib/security/crypto-edge";
-import type { NoteUnit } from "@/components/notes/UnitSection";
 import { VideosWorkspaceClient } from "@/components/videos/VideosWorkspaceClient";
 import { PageTransition } from "@/components/ui/ViewTransitions";
 
@@ -29,18 +26,16 @@ export default async function TopicVideoWatchPage({ params }: PageProps) {
     redirect("/sign-in");
   }
 
-  const [{ subjectId, unitNumber, topicId }, supabase, context] =
-    await Promise.all([
-      params,
-      createServerSupabaseClient(),
-      getStudentAcademicContext(user.id),
-    ]);
+  const [{ subjectId, unitNumber, topicId }, context] = await Promise.all([
+    params,
+    getStudentAcademicContext(user.id),
+  ]);
 
   if (!context) {
     redirect("/onboarding");
   }
 
-  if (!isValidUuidLike(subjectId) || !isValidUuidLike(topicId)) {
+  if (!isValidUuidLike(topicId)) {
     notFound();
   }
 
@@ -52,55 +47,12 @@ export default async function TopicVideoWatchPage({ params }: PageProps) {
     notFound();
   }
 
-  const { university, course, department, semester } = context;
+  const authorized = await getAuthorizedSubjectWithUnits(subjectId, context);
+  if (!authorized) {
+    notFound();
+  }
 
-  // Parallelize subject lookup, semester-scoped curriculum access check, and active units
-  const [subjectRes, accessRes, unitsRes] = await Promise.all([
-    supabase
-      .from("subjects")
-      .select("id, code, name, category")
-      .eq("id", subjectId)
-      .eq("is_active", true)
-      .maybeSingle(),
-    supabase
-      .from("curriculum_subjects")
-      .select("id")
-      .eq("university_id", university.id)
-      .eq("course_id", course.id)
-      .eq("semester_number", semester.semester_number)
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .or(`department_id.is.null,department_id.eq.${department.id}`)
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("subject_note_units")
-      .select("id, unit_number, title, syllabus_text, important_topics")
-      .eq("subject_id", subjectId)
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true })
-      .order("unit_number", { ascending: true })
-      .returns<Record<string, unknown>[]>(),
-  ]);
-
-  if (subjectRes.error) throw new Error(subjectRes.error.message);
-  if (!subjectRes.data) notFound();
-  const subject = subjectRes.data;
-
-  if (accessRes.error) throw new Error(accessRes.error.message);
-  if (!accessRes.data) notFound();
-
-  if (unitsRes.error) throw new Error(unitsRes.error.message);
-  const allUnits: NoteUnit[] = (unitsRes.data ?? []).map((row) => ({
-    id: String(row.id),
-    unit_number: Number(row.unit_number ?? 1),
-    title: String(row.title ?? ""),
-    syllabus_text:
-      typeof row.syllabus_text === "string" ? row.syllabus_text : null,
-    important_topics: Array.isArray(row.important_topics)
-      ? (row.important_topics as string[])
-      : null,
-  }));
+  const { subject, units: allUnits, semesterNumber } = authorized;
 
   const activeUnit = allUnits.find((u) => u.unit_number === parsedUnitNumber);
   if (!activeUnit) {
@@ -116,16 +68,20 @@ export default async function TopicVideoWatchPage({ params }: PageProps) {
     getSubjectTeacherName(subject.id),
   ]);
 
-  const activeTopicIndex = topics.findIndex((t) => t.id === topicId);
+  // Only expose uploaded, ready, subject-scoped lectures on the watch route and Prev/Next links
+  const playableTopics = topics.filter((t) => Boolean(t.has_video));
+  const activeTopicIndex = playableTopics.findIndex((t) => t.id === topicId);
   if (activeTopicIndex === -1) {
     notFound();
   }
 
-  const activeTopic = topics[activeTopicIndex];
+  const activeTopic = playableTopics[activeTopicIndex];
   const previousRow =
-    activeTopicIndex > 0 ? topics[activeTopicIndex - 1] : null;
+    activeTopicIndex > 0 ? playableTopics[activeTopicIndex - 1] : null;
   const nextRow =
-    activeTopicIndex < topics.length - 1 ? topics[activeTopicIndex + 1] : null;
+    activeTopicIndex < playableTopics.length - 1
+      ? playableTopics[activeTopicIndex + 1]
+      : null;
 
   return (
     <PageTransition>
@@ -134,7 +90,7 @@ export default async function TopicVideoWatchPage({ params }: PageProps) {
         subjectId={subject.id}
         subjectCode={subject.code}
         subjectName={subject.name}
-        semesterNumber={semester.semester_number}
+        semesterNumber={semesterNumber}
         studentId={user.id}
         studentName={user.fullName}
         studentEmail={user.email}

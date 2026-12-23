@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -80,7 +79,6 @@ function getPasswordStrengthInfo(password: string) {
 }
 
 export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
-  const router = useRouter();
   const isSignIn = mode === "sign-in";
 
   const [step, setStep] = useState<"form" | "otp">("form");
@@ -198,6 +196,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError("");
     setStatusBanner("");
 
@@ -247,8 +246,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         }
 
         if (result.immediateSession) {
-          router.push("/onboarding");
-          router.refresh();
+          window.location.assign(`${window.location.origin}/onboarding`);
           return;
         }
 
@@ -329,10 +327,9 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
       setSignInCooldown(0);
 
-      router.push("/app/dashboard");
-      router.refresh();
+      window.location.assign(`${window.location.origin}/app/dashboard`);
     } catch {
-      setFormError("Invalid email or password.");
+      setFormError("Connection interrupted. Please try signing in again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -340,6 +337,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
 
   const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError("");
     setStatusBanner("");
 
@@ -377,8 +375,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
           return;
         }
 
-        router.push("/reset-password");
-        router.refresh();
+        window.location.assign(`${window.location.origin}/reset-password`);
         return;
       }
 
@@ -393,8 +390,7 @@ export function AuthInteractivePortal({ mode }: AuthInteractivePortalProps) {
         return;
       }
 
-      router.push("/onboarding");
-      router.refresh();
+      window.location.assign(`${window.location.origin}/onboarding`);
     } catch (err) {
       setFormError(
         err instanceof Error

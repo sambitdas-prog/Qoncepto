@@ -19,6 +19,7 @@ import { performStudentSignOut } from "@/lib/auth/client-signout";
 import { useOverallProgress } from "@/lib/academic/progress-store";
 import { processAndUploadAvatar } from "@/lib/profile/avatar-upload";
 import { getStudentAvatarColorClass } from "@/lib/profile/avatar-color";
+import { formatDisplayPhoneNumber } from "@/lib/validation/auth";
 import { useStudentProfile } from "./StudentProfileContext";
 
 export function ProfileMainView() {
@@ -149,6 +150,13 @@ export function ProfileMainView() {
         <p className="relative z-10 text-xs text-slate-400 font-medium mt-0.5 max-w-[280px] truncate">
           {student.email || "Verified Student"}
         </p>
+
+        {/* Phone Number (shown only when saved in DB) */}
+        {formatDisplayPhoneNumber(student.phone) && (
+          <p className="relative z-10 font-mono text-[11.5px] text-slate-400 font-medium mt-0.5 max-w-[280px] truncate tabular-nums">
+            {formatDisplayPhoneNumber(student.phone)}
+          </p>
+        )}
 
         {/* Academic Affiliation Subtitle */}
         <div className="relative z-10 text-[11px] font-semibold text-slate-500 mt-1.5 flex items-center justify-center gap-1.5 flex-wrap">
